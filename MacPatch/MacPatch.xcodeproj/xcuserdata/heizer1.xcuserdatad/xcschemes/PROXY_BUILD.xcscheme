@@ -14,9 +14,9 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "8FE560C316DE70F800BB7600"
-               BuildableName = "AGENT_BUILD_DEBUG"
-               BlueprintName = "AGENT_BUILD_DEBUG"
+               BlueprintIdentifier = "8F2C7CCA17FC92D6008CE21A"
+               BuildableName = "PROXY_BUILD"
+               BlueprintName = "PROXY_BUILD"
                ReferencedContainer = "container:MacPatch.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>

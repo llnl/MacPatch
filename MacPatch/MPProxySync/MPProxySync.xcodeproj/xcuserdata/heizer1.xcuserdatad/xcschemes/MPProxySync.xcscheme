@@ -14,10 +14,10 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "8FD208DC16E56AD900F78296"
-               BuildableName = "SERVER_BUILD_DEBUG"
-               BlueprintName = "SERVER_BUILD_DEBUG"
-               ReferencedContainer = "container:MacPatch Server.xcodeproj">
+               BlueprintIdentifier = "8F2C7CB017FC9252008CE21A"
+               BuildableName = "MPProxySync"
+               BlueprintName = "MPProxySync"
+               ReferencedContainer = "container:MPProxySync.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -29,6 +29,15 @@
       buildConfiguration = "Debug">
       <Testables>
       </Testables>
+      <MacroExpansion>
+         <BuildableReference
+            BuildableIdentifier = "primary"
+            BlueprintIdentifier = "8F2C7CB017FC9252008CE21A"
+            BuildableName = "MPProxySync"
+            BlueprintName = "MPProxySync"
+            ReferencedContainer = "container:MPProxySync.xcodeproj">
+         </BuildableReference>
+      </MacroExpansion>
    </TestAction>
    <LaunchAction
       selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
@@ -39,6 +48,15 @@
       ignoresPersistentStateOnLaunch = "NO"
       debugDocumentVersioning = "YES"
       allowLocationSimulation = "YES">
+      <BuildableProductRunnable>
+         <BuildableReference
+            BuildableIdentifier = "primary"
+            BlueprintIdentifier = "8F2C7CB017FC9252008CE21A"
+            BuildableName = "MPProxySync"
+            BlueprintName = "MPProxySync"
+            ReferencedContainer = "container:MPProxySync.xcodeproj">
+         </BuildableReference>
+      </BuildableProductRunnable>
       <AdditionalOptions>
       </AdditionalOptions>
    </LaunchAction>
@@ -48,6 +66,15 @@
       useCustomWorkingDirectory = "NO"
       buildConfiguration = "Release"
       debugDocumentVersioning = "YES">
+      <BuildableProductRunnable>
+         <BuildableReference
+            BuildableIdentifier = "primary"
+            BlueprintIdentifier = "8F2C7CB017FC9252008CE21A"
+            BuildableName = "MPProxySync"
+            BlueprintName = "MPProxySync"
+            ReferencedContainer = "container:MPProxySync.xcodeproj">
+         </BuildableReference>
+      </BuildableProductRunnable>
    </ProfileAction>
    <AnalyzeAction
       buildConfiguration = "Debug">
