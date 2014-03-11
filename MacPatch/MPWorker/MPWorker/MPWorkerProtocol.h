@@ -23,6 +23,8 @@
  59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
  */
 
+// MacPatch MPWorkerProtocol.h version 1.6.0
+
 #import <Foundation/Foundation.h>
 
 #define kMPWorkerPortName      @"gov.llnl.mp.worker"
@@ -78,5 +80,9 @@
 
 // Misc
 - (NSString *)createAppSupportDirectoryForDomain:(NSSearchPathDomainMask)aDomainMask directoryAttributes:(in bycopy NSDictionary *)attributes;
+
+// MPReboot
+- (int)cleanUpRebootFileViaHelper;
+
 
 @end
