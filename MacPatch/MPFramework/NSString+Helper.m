@@ -82,7 +82,6 @@
 	NSMutableString *mString = [self mutableCopy];
 	[mString replaceOccurrencesOfString:aSubString withString:aReplaceString options:NSCaseInsensitiveSearch range:(NSRange){0,[mString length]}];
 	NSString *returnString = [NSString stringWithString:mString];
-	[mString release];
 	return returnString;
 }
 
@@ -93,7 +92,6 @@
         [mString replaceOccurrencesOfString:obj withString:aReplaceString options:NSCaseInsensitiveSearch range:(NSRange){0,[mString length]}];
     }
 	NSString *returnString = [NSString stringWithString:mString];
-	[mString release];
 	return returnString;
 }
 
@@ -105,11 +103,11 @@
 - (NSString *)urlEncodeUsingEncoding:(NSStringEncoding)encoding
 {
     //(CFStringRef)@"!*'\"();:@&=+$,/?%#[]% ",
-	return (NSString *)CFURLCreateStringByAddingPercentEscapes(NULL,
+	return (NSString *)CFBridgingRelease(CFURLCreateStringByAddingPercentEscapes(NULL,
                                                                (CFStringRef)self,
                                                                NULL,
                                                                (CFStringRef)@"!*'\"();:@&=+$,?%#[]% ",
-                                                               CFStringConvertNSStringEncodingToEncoding(encoding));
+                                                               CFStringConvertNSStringEncodingToEncoding(encoding)));
 }
 
 - (NSArray *)componentsSeparatedByString:(NSString *)aSeperator escapeString:(NSString *)aEscString
@@ -126,7 +124,6 @@
 	} 
 	
 	NSArray *result = [NSArray arrayWithArray:tmpArray];
-	[tmpArray release];
 	return result;
 }
 
@@ -198,8 +195,7 @@
 		[XMLCharacterSet addCharactersInRange:NSMakeRange(0x10000, 0x10FFFF - 0x10000)];
 		
 		// Then create and retain an inverted set, which will thus contain all invalid XML characters.
-		invalidXMLCharacterSet = [[XMLCharacterSet invertedSet] retain];
-		[XMLCharacterSet release];
+		invalidXMLCharacterSet = [XMLCharacterSet invertedSet];
 	}
 	
 	// Are there any invalid characters in this string?
@@ -229,7 +225,6 @@
      */
     
     NSString *cleanString = [cleanedString replaceAllUsingObjects:cleanFromString replaceString:@""];
-    [cleanedString release];
 	return cleanString;
 }
 
