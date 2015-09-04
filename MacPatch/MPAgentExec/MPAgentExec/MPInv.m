@@ -37,6 +37,8 @@
 #import "MacAppStoreDataItem.h"
 #import "NSMetadataQuery+Synchronous.h"
 #import "MPServerEntry.h"
+#import "MPInventoryPlugin.h"
+#import "InventoryPlugin.h"
 
 #define kSP_DATA_Dir			@"/private/tmp/.mpData"
 #define kSP_APP                 @"/usr/sbin/system_profiler"
@@ -138,6 +140,23 @@
 		}	
 		invColTypes = [NSArray arrayWithObject:aSPType];
 	}
+    NSArray *invPlugins = nil;
+    MPInventoryPlugin *mpip = [[MPInventoryPlugin alloc] init];
+    invPlugins = [mpip loadPlugins];
+    
+    if (invPlugins) {
+        for (NSDictionary *p in invPlugins)
+        {
+            InventoryPlugin *plugin = [p objectForKey:@"plugin"];
+            if (!plugin) continue;
+            [plugin setPluginName:[p objectForKey:@"pluginName"]];
+            [plugin setPluginVersion:[p objectForKey:@"pluginVersion"]];
+            NSDictionary *plugRes = [plugin runInventoryCollection];
+            NSLog(@"%@",plugRes);
+        }
+    }
+    
+    return 0;
 	
 	
 	
