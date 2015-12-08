@@ -314,7 +314,7 @@
 				}
 			});
 			$("#list").navButtonAdd('#pager',{
-				caption:"Select All (Apple)",
+				caption:"Select (Apple)",
 			   	buttonicon:"ui-icon-gear",
 			   	title:"Select Only Apple Patches",
 				onClickButton: function() {
@@ -347,7 +347,7 @@
 			   	position:"last"
 			});
 			$("#list").navButtonAdd('#pager',{
-				caption:"Select All (Custom)",
+				caption:"Select (Custom)",
 			   	buttonicon:"ui-icon-gear",
 			   	title:"Select Only Custom Patches",
 				onClickButton: function() {
@@ -380,6 +380,17 @@
 			   	position:"last"
 			});
 			</cfif>
+
+			$("#list").navButtonAdd('#pager',{
+				caption:"History",
+			   	buttonicon:"ui-icon-calculator",
+			   	title:"Patch History",
+				onClickButton: function() 
+				{
+					load('patch_group_history.cfm?pgid=<cfoutput>#pID#</cfoutput>')
+				},
+			   	position:"last"
+			});
 
 
 
