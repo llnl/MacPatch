@@ -42,10 +42,11 @@
     MPDataMgr       *mpDataMgr;
 }
 
-@property (nonatomic, strong) NSString *_cuuid;
-@property (nonatomic, strong) NSString *_appPid;
-@property (nonatomic, strong) NSDictionary *_updateData;
-@property (nonatomic, strong) NSDictionary *_osVerDictionary;
+@property (nonatomic, strong)   NSString        *_cuuid;
+@property (nonatomic, strong)   NSString        *_appPid;
+@property (nonatomic, strong)   NSDictionary    *_updateData;
+@property (nonatomic, strong)   NSDictionary    *_osVerDictionary;
+@property (nonatomic, strong)   NSString        *_migrationPlist;
 
 @property (strong)              NSTimer         *taskTimeoutTimer;
 @property (nonatomic, assign)   NSTimeInterval  taskTimeoutValue;
