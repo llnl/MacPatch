@@ -1,10 +1,9 @@
-#!/bin/sh
+#!/bin/sh -x
 
 # ***************************************************************************************
 # PostFlight Script for MacPatch Client Installer
-# ver 2.1.0
-# Created By Charles Heizer
-# LLNL
+# ver 3.0.0
+# Created By Charles Heizer @ LLNL
 #
 # ***************************************************************************************
 
@@ -22,7 +21,8 @@ sysMinorVersion=${tempMinorVersion%%.*}
 
 # Current Logged in user info
 cUsr="null"
-if [ -e "${SRC}/ccusr" ]; then
+if [ -e "${SRC}/ccusr" ];
+then
 	cUsr=`${SRC}/ccusr`
 	echo "Current User is: $cUsr"
 fi
@@ -32,6 +32,20 @@ isIload ()
 {
 	pid=`ps -e | grep iLoadAssistant | grep -v grep | awk '{print $1}'`
 	echo $pid
+}
+
+killExistsingSUServices ()
+{
+	su1pid=`ps -A | grep softwareupdate_notify_agent | grep -v grep | awk '{print $1}'`
+	if [ -z "$(su1pid)" ]; then
+		kill -9 $(su1pid)
+	fi
+
+	su2pid=`ps -A | grep softwareupdate_download_service | grep -v grep | awk '{print $1}'`
+	if [ -z "$(su2pid)" ]; then
+		kill -9 $(su2pid)
+	fi
+
 }
 
 function setOwner
@@ -60,64 +74,22 @@ existsAndDelete ()
 	fi
 }
 
-function relaunchSoftwareupdated
+function runClientActions
 {
-	swdpid=`ps -aef | grep softwareupdated | grep -v grep | awk '{print $2}'`
-	if [ $? ]; then
-		kill -9 $swdpid
-	fi
-}
-
-function runClientActions {
-
+	# Check in
 	/Library/MacPatch/Client/MPAgent -c
 	sleep 1
 
-	# Get Server List
-	/Library/MacPatch/Client/MPAgent -n
-	sleep 1
-
-	# Get SU Server List
-	/Library/MacPatch/Client/MPAgent -z
-	sleep 1
-
-	# Run Client Inventory Scan
-	/Library/MacPatch/Client/MPAgent -t All
-	sleep 1
-
-	# If iLoadAssitant is not running, scan for patches, AV, and inventory
-	if [ -z "$(isIload)" ]; then
-
-		# Run Client Vul Scan
-		# Add 3 min timeout, sometimes softwareupdated does not respond
-
-		relaunchSoftwareupdated
-		/Library/MacPatch/Client/MPAgentExec -s & sleep 180; kill $!
-		sleep 1
-
-		# Run Client AV Scan
-		/Library/MacPatch/Client/MPAgentExec -a
-		sleep 1
-	else
-		CNT=`/usr/libexec/PlistBuddy -c "Print mpTasks" /Library/MacPatch/Client/.tasks/gov.llnl.mp.tasks.plist | grep Dict | wc -l`
-		#loop CNT
-		NXTDAY=$(date -j -v+1d +"%Y-%m-%d")
-		INT=0
-		while [ $INT -lt $CNT ]; do
-			if [ `/usr/libexec/PlistBuddy -c "Print :mpTasks:$INT:cmd" /Library/MacPatch/Client/.tasks/gov.llnl.mp.tasks.plist` == "kMPVulScan" ]; then
-				/usr/libexec/PlistBuddy -c "Set :mpTasks:$INT:startdate $NXTDAY" /Library/MacPatch/Client/.tasks/gov.llnl.mp.tasks.plist
-			elif [ `/usr/libexec/PlistBuddy -c "Print :mpTasks:$INT:cmd" /Library/MacPatch/Client/.tasks/gov.llnl.mp.tasks.plist` == "kMPVulUpdate" ]; then
-				/usr/libexec/PlistBuddy -c "Set :mpTasks:$INT:startdate $NXTDAY" /Library/MacPatch/Client/.tasks/gov.llnl.mp.tasks.plist
-			fi
-			INT=`expr $INT + 1`
-		done
-	fi
+	# Run Profile Installs
+	/Library/MacPatch/Client/MPAgent -p
 }
 
-function removeOldRegFiles {
+function removeOldRegFiles
+{
 	existsAndDelete "/Library/Application Support/MacPatch/MacPatch.keychain"
-	existsAndDelete "/Library/Application Support/MacPatch/.keys"
 	existsAndDelete "/Library/Application Support/MacPatch/.keyHash"
+	existsAndDelete "/Library/Application Support/MacPatch/.MacPatch.keychain"
+	existsAndDelete "/Library/Application Support/MacPatch/gov.llnl.mp.plist"
 }
 # ******************************************************************
 # Set Up Python Virtualenv
@@ -201,33 +173,30 @@ if [ ! -d "/Library/Application Support/MPClientStatus" ]; then
 fi
 chmod +a 'everyone allow read,write,delete,add_file,file_inherit,directory_inherit' "/Library/Application Support/MPClientStatus"
 
-# Define swuad plist vars
-agentPrefs="/Library/Preferences/gov.llnl.mpagent"
-agentPrefsPlist="/Library/Preferences/gov.llnl.mpagent.plist"
-
-# ******************************************************************
-# Migration data ...
-#
-if [ -f "/private/tmp/MPMigration/gov.llnl.mp.tasks.plist" ]; then
-	"${SRC}/MPPrefMigrate" -F "/private/tmp/MPMigration/gov.llnl.mp.tasks.plist" -T "/Library/MacPatch/Client/.tasks/gov.llnl.mp.tasks.plist"
-fi
+agentPrefs="/Library/Application Support/MacPatch/gov.llnl.mpagent"
+agentPrefsPlist="/Library/Application Support/MacPatch/gov.llnl.mpagent.plist"
 
 # ******************************************************************
 # Set Agent Plist data ...
 #
-if [ -e "${SRC}/gov.llnl.mpagent.plist" ]; then
-	echo "Backup old plist file..."
-	echo "Migrate settings from old plist to new"
-	"${SRC}/mergePrefs.py" -b -i "${SRC}/gov.llnl.mpagent.plist" -t "${agentPrefsPlist}"
+if [ ! -d /Library/Application\ Support/MacPatch ]; then
+	mkdir -p /Library/Application\ Support/MacPatch
 fi
 
+# Add Initial Agent Config Data
+cp "${SRC}/gov.llnl.mpagent.plist" /Library/Application\ Support/MacPatch/gov.llnl.mpagent.plist
+
 # Add new option to stage patches
-defaults write "${agentPrefsPlist}" PreStageUpdates -bool YES
+# defaults write "${agentPrefsPlist}" PreStageUpdates -bool YES
 
 # Copy in client version info
 if [ -e "${SRC}/.mpVersion.plist" ]; then
 	cp "${SRC}/.mpVersion.plist" "/Library/MacPatch/Client/.mpVersion.plist"
 fi
+
+# Set Permissions
+chown -R root:admin "/Library/Application Support/MacPatch"
+chmod -R 775 "/Library/Application Support/MacPatch"
 
 # ******************************************************************
 # Run Agent Components to populate DB with current info ************
@@ -243,10 +212,10 @@ fi
 # ******************************************************************
 # Install Included Profiles - With PRE prefix 	********************
 #
-if [ -d "${SRC}" ]; then
+if [ -d "${SRC}/profiles" ]; then
 	# Find all mobileconfig files not begin with pst
 	# will install pst at the end of the script
-	find "$SRC" -type f ! -name "pst*.mobileconfig" -print0 | while read -d $'\0' file
+	find "$SRC/profiles" -type f ! -name "post*.mobileconfig" -print0 | while read -d $'\0' file
 	do
 		/usr/bin/profiles -I -F "$file"
 	done
@@ -271,14 +240,8 @@ if [ -f "${SRC}/ServerPub.pem" ]; then
 fi
 
 # ******************************************************************
-# Kill and respawn softwareupdated
-# softwareupdated sometimes goes out to lunch preventing
-# softwareupdate from returning a result.
-
-#relaunchSoftwareupdated
-
-# ******************************************************************
 # Run Client Check-in
+CLIENTID=`/Library/MacPatch/Client/MPAgent -C`
 
 regEnabled=`defaults read "${agentPrefsPlist}" registrationEnabled`
 case "$regEnabled" in
@@ -304,9 +267,10 @@ useParking=$c
 
 if [ $regEnabled == 1 ]; then
 	# Check to see if the client is already registered
-	/Library/MacPatch/Client/MPAgent -R
+	res=`/Library/MacPatch/Client/MPAgent -R`
 	if [ $? == 1 ]; then
 		sleep 1
+		# Remove old reg files, since client is not registered
 		removeOldRegFiles
 		# If reg key file exists we use that
 		# Register Client With Provided Key
@@ -354,19 +318,17 @@ sleep 2
 
 # Kill it , this ensures a new launch
 kill $(ps ax | grep "MPWorker" | grep -v "grep" | awk '{print $1}')
-sleep 8
+sleep 3
 
 # ******************************************************************
 # Start LaunchAgent Apps *******************************************
-#
-# Note: On Mac OS X 10.6 and higher they have to stoped and started as
-# the current logged in user.
 #
 
 if [ "$cUsr" != "null" ]; then
 	su -l $cUsr -c 'launchctl load -wF /Library/LaunchAgents/gov.llnl.mp.status.plist'
 fi
 
+# Kill the ClientStatus app, launchctl does not restart the app only the service
 /usr/bin/killall MPClientStatus
 
 # Without this, may have a hard time upgrading
@@ -383,12 +345,14 @@ fi
 # ******************************************************************
 # Install Included Profiles - With POST prefix 	********************
 #
-if [ -d "${SRC}" ]; then
+if [ -d "${SRC}/profiles" ]; then
 	for file in "${SRC}"/profiles/post*.mobileconfig; do
 		if [ -f "$file" ]; then
 			/usr/bin/profiles -I -F "$file"
 		fi
 	done
 fi
+
+touch /tmp/.mpagentinstalled
 
 exit 0;
