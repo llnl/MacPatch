@@ -13,6 +13,7 @@ from .. model import *
 from .. mplogger import *
 from .. wsresult import *
 from .. shared.patches import *
+from .. aws import *
 
 parser = reqparse.RequestParser()
 
@@ -90,14 +91,11 @@ class PatchGroupPatches(MPResource):
 			wsResult.data = wsData.toDict()
 			return wsResult.resultNoSignature(), 200
 
-		except IntegrityError as exc:
-			log_Error('[PatchGroupPatches][Get][IntegrityError] CUUID: %s Message: %s' % (client_id, exc.message))
-			return wsResult.resultNoSignature(errorno=500, errormsg=exc.message), 500
-
 		except Exception as e:
 			exc_type, exc_obj, exc_tb = sys.exc_info()
-			log_Error('[PatchGroupPatches][Get][Exception][Line: %d] CUUID: %s Message: %s' % (exc_tb.tb_lineno, client_id, e.message))
-			return wsResult.resultNoSignature(errorno=500, errormsg=e.message), 500
+			message=str(e.args[0]).encode("utf-8")
+			log_Error('[PatchGroupPatches][Get][Exception][Line: {}] CUUID: {} Message: {}'.format(exc_tb.tb_lineno, client_id, message))
+			return wsResult.resultNoSignature(errorno=500, errormsg=message), 500
 
 	# Methods for Content, this way I can cache the results as they dont change often
 	@cache.cached(timeout=300, key_prefix='AppleCachedList')
@@ -188,7 +186,7 @@ class PatchScanList(MPResource):
 				log_Error('[PatchScanList][Get]: Failed to verify Signature for client (%s)' % (client_id))
 				return wsResult.resultNoSignature(errorno=424,errormsg='Failed to verify Signature'), 424
 
-			log_Debug('[PatchScanList][Get]: Args: ccuid=(%s) severity=(%s)' % (client_id, severity))
+			log_Debug('[PatchScanList][Get]: Args: cuuid=(%s) severity=(%s)' % (client_id, severity))
 
 
 			agentSettings = AgentSettings()
@@ -204,15 +202,11 @@ class PatchScanList(MPResource):
 				log_Error('[PatchScanListFilterOS][Get]: Failed to get a scan list for client %s' % (client_id))
 				return {"result": {}, "errorno": 0, "errormsg": 'none'}, 404
 
-
-		except IntegrityError as exc:
-			log_Error('[PatchGroupPatches][Get][IntegrityError] CCUID: %s Message: %s' % (client_id, exc.message))
-			return wsResult.resultNoSignature(errorno=500, errormsg=exc.message), 500
-
 		except Exception as e:
 			exc_type, exc_obj, exc_tb = sys.exc_info()
-			log_Error('[PatchGroupPatches][Get][Exception][Line: %d] CCUID: %s Message: %s' % (exc_tb.tb_lineno, client_id, e.message))
-			return wsResult.resultNoSignature(errorno=500, errormsg=e.message), 500
+			message=str(e.args[0]).encode("utf-8")
+			log_Error('[PatchGroupPatches][Get][Exception][Line: {}] CUUID: {} Message: {}'.format(exc_tb.tb_lineno, client_id, message))
+			return wsResult.resultNoSignature(errorno=500, errormsg=message), 500
 
 # --------------------------------------------------------------------
 # MP Agent 3.1
