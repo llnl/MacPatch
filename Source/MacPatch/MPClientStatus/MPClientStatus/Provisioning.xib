@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<document type="com.apple.InterfaceBuilder3.Cocoa.XIB" version="3.0" toolsVersion="17701" targetRuntime="MacOSX.Cocoa" propertyAccessControl="none" useAutolayout="YES" customObjectInstantitationMethod="direct">
+<document type="com.apple.InterfaceBuilder3.Cocoa.XIB" version="3.0" toolsVersion="18122" targetRuntime="MacOSX.Cocoa" propertyAccessControl="none" useAutolayout="YES" customObjectInstantitationMethod="direct">
     <dependencies>
         <deployment identifier="macosx"/>
-        <plugIn identifier="com.apple.InterfaceBuilder.CocoaPlugin" version="17701"/>
-        <plugIn identifier="com.apple.WebKit2IBPlugin" version="17701"/>
+        <plugIn identifier="com.apple.InterfaceBuilder.CocoaPlugin" version="18122"/>
+        <plugIn identifier="com.apple.WebKit2IBPlugin" version="18122"/>
         <capability name="System colors introduced in macOS 10.13" minToolsVersion="9.0"/>
         <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0"/>
     </dependencies>
@@ -12,6 +12,8 @@
             <connections>
                 <outlet property="closeWindowButton" destination="khR-Mb-dBj" id="Yah-aC-d2s"/>
                 <outlet property="collectionWebView" destination="5jw-mC-Q8i" id="YiH-T4-xHK"/>
+                <outlet property="finishProgressStatus" destination="f26-PF-Arl" id="PL0-z2-HnV"/>
+                <outlet property="finishProgressWheel" destination="ePP-Q7-x1o" id="Mct-mg-dM8"/>
                 <outlet property="finishWebView" destination="Lga-HX-LI8" id="ZJt-Oa-Ify"/>
                 <outlet property="installWebView" destination="bOf-Ru-8UJ" id="JIN-EW-Inq"/>
                 <outlet property="progressBar" destination="yec-6T-3fB" id="5KF-LP-beY"/>
@@ -30,7 +32,7 @@
         <window allowsToolTipsWhenApplicationIsInactive="NO" autorecalculatesKeyViewLoop="NO" releasedWhenClosed="NO" animationBehavior="default" id="F0z-JX-Cv5">
             <windowStyleMask key="styleMask" titled="YES"/>
             <rect key="contentRect" x="196" y="240" width="800" height="600"/>
-            <rect key="screenRect" x="0.0" y="0.0" width="5120" height="1417"/>
+            <rect key="screenRect" x="0.0" y="0.0" width="3840" height="1055"/>
             <value key="minSize" type="size" width="800" height="600"/>
             <value key="maxSize" type="size" width="800" height="600"/>
             <view key="contentView" id="se5-gp-TjO" customClass="MPGradientView">
@@ -128,7 +130,7 @@
                                             <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES" flexibleMaxY="YES"/>
                                             <clipView key="contentView" drawsBackground="NO" copiesOnScroll="NO" id="7lf-r5-nG1">
                                                 <rect key="frame" x="1" y="1" width="602" height="262"/>
-                                                <autoresizingMask key="autoresizingMask"/>
+                                                <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
                                                 <subviews>
                                                     <textView importsGraphics="NO" richText="NO" verticallyResizable="YES" spellingCorrection="YES" smartInsertDelete="YES" id="4n1-zl-c8U">
                                                         <rect key="frame" x="0.0" y="0.0" width="602" height="262"/>
@@ -221,6 +223,19 @@
                             <action selector="writeJS:" target="-2" id="Wkl-JI-G9c"/>
                         </connections>
                     </button>
+                    <textField hidden="YES" horizontalHuggingPriority="251" verticalHuggingPriority="750" id="f26-PF-Arl">
+                        <rect key="frame" x="109" y="111" width="583" height="16"/>
+                        <autoresizingMask key="autoresizingMask" flexibleMinX="YES" flexibleMaxX="YES" flexibleMaxY="YES"/>
+                        <textFieldCell key="cell" lineBreakMode="clipping" alignment="center" placeholderString="Finish Status Text" id="iSd-sm-R7E">
+                            <font key="font" usesAppearanceFont="YES"/>
+                            <color key="textColor" name="labelColor" catalog="System" colorSpace="catalog"/>
+                            <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
+                        </textFieldCell>
+                    </textField>
+                    <progressIndicator hidden="YES" fixedFrame="YES" maxValue="100" indeterminate="YES" controlSize="small" style="spinning" translatesAutoresizingMaskIntoConstraints="NO" id="ePP-Q7-x1o">
+                        <rect key="frame" x="392" y="88" width="16" height="16"/>
+                        <autoresizingMask key="autoresizingMask" flexibleMinX="YES" flexibleMaxX="YES" flexibleMaxY="YES"/>
+                    </progressIndicator>
                 </subviews>
             </view>
             <point key="canvasLocation" x="-1458" y="-718"/>
