@@ -1,6 +1,7 @@
 import os
 from dotenv import load_dotenv
 from datetime import timedelta
+from redis import Redis
 
 basedir = os.path.abspath(os.path.dirname(__file__))
 consoledir = os.path.dirname(basedir)
@@ -69,6 +70,12 @@ class Config(object):
 	LOG_FILE_NAME		= os.environ.get('LOG_FILE_NAME') or 'mpconsole.log'
 	LOG_FILE 			= LOGGING_LOCATION + '/' + LOG_FILE_NAME
 
+	# Session
+	SESSION_TYPE 				= 'redis' #'filesystem'
+	SESSION_REDIS				= Redis(host='localhost', port=6379)
+	SESSION_TIMEOUT_MINUTES		= 60
+	PERMANENT_SESSION_LIFETIME	= timedelta(minutes=60)
+
 	# MacPatch App Options
 	SITECONFIG_FILE     = MP_SRV_DIR+'/etc/siteconfig.json'
 	CONTENT_DIR         = MP_ROOT_DIR+'/Content'
@@ -81,6 +88,15 @@ class Config(object):
 
 	JOBS_FILE 			= STATIC_JSON_DIR+'/jobs.json'
 	JOBS 				= []
+
+	# Authentication
+	LOCAL_AUTH_ALLOWED			= as_bool(os.environ.get('LOCAL_AUTH_ALLOWED') or 'yes')
+
+	# Session
+	SESSION_TYPE 				= 'redis' #'filesystem'
+	SESSION_REDIS				= Redis(host='localhost', port=6379)
+	SESSION_TIMEOUT_MINUTES		= 60
+	PERMANENT_SESSION_LIFETIME	= timedelta(minutes=60)
 
 	SCHEDULER_API_ENABLED 	= as_bool(os.environ.get('SCHEDULER_API_ENABLED') or 'yes')
 	ALLOW_CONTENT_DOWNLOAD 	= as_bool(os.environ.get('ALLOW_CONTENT_DOWNLOAD') or 'no')
@@ -105,7 +121,7 @@ class Config(object):
 	AWS_S3_REGION			= as_none(os.environ.get('AWS_S3_REGION') or 'none')
 
 	# InTune - MDM
-	ENABLE_INTUNE				= True
+	ENABLE_INTUNE				= False
 	INTUNE_RESOURCE				= "https://graph.microsoft.com"
 	INTUNE_TENANT				= ""
 	INTUNE_AUTHORITY_HOST_URL	= ""
@@ -113,3 +129,16 @@ class Config(object):
 	INTUNE_CLIENT_SECRET		= ""
 	INTUNE_USER					= ""
 	INTUNE_USER_PASS			= ""
+
+	# MSAL Auth
+	MSAL_CLIENT_ID		= os.environ.get('MSAL_CLIENT_ID') or 'NO_ID_SET'
+	MSAL_CLIENT_SECRET  = os.environ.get('MSAL_CLIENT_SECRET') or 'NO_SECRET_SET'
+	MSAL_AUTHORITY      = os.environ.get('MSAL_AUTHORITY') or 'AUTHORITY_NAME_URL_OR_ID'
+	MSAL_HTTP_SCHEME	= os.environ.get('MSAL_HTTP_SCHEME') or 'https'
+
+	MSAL_AUTHORITY_CONF	= {
+		"TENANT": MSAL_AUTHORITY,
+		"CLIENT_ID": MSAL_CLIENT_ID,
+		"CLIENT_SECRET": MSAL_CLIENT_SECRET,
+		"HTTPS_SCHEME": MSAL_HTTP_SCHEME
+	}

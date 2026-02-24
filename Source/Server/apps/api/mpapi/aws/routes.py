@@ -3,11 +3,10 @@ from flask_restful import reqparse
 from sqlalchemy.exc import IntegrityError
 
 from . import *
-from mpapi.app import db
+from mpapi.app import aws
 from mpapi.mputil import *
 from mpapi.model import *
 from mpapi.mplogger import *
-from .. mpaws import *
 
 parser = reqparse.RequestParser()
 
@@ -28,9 +27,7 @@ class GetAWSUrl(MPResource):
 			log_Error('[GetAWSUrl][GET]: Failed to verify Signature for client (%s)' % (cuuid))
 			return {"result": '', "errorno": 412, "errormsg": 'Failed to verify Signature'}, 412
 
-
 		try:
-			aws = MPaws()
 			_url = None
 			err = 0
 			errmsg = 'none'

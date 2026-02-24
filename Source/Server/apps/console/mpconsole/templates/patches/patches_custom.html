@@ -2,6 +2,7 @@
 
 {% block styles %}
 	{{ super() }}
+	<link href="{{ url_for('static', filename='yarn_components/jquery-resizable-columns/dist/jquery.resizableColumns.css') }}" rel="stylesheet">
 	<link href="{{ url_for('static', filename='yarn_components/bootstrap-table/dist/bootstrap-table.css') }}" rel="stylesheet">
 	<link href="{{ url_for('static', filename='css/bootstrap-table-editable.css') }}" rel="stylesheet">
 	<link href="{{ url_for('static', filename='css/mp.css') }}" rel="stylesheet">
@@ -33,7 +34,7 @@
 	<script src="{{ url_for('static', filename='yarn_components/bootstrap-table/dist/extensions/resizable/bootstrap-table-resizable.min.js') }}"></script>
 	<script src="{{ url_for('static', filename='static_components/bootstrap-table-editable/bootstrap-table-editable.js') }}"></script>
 	<script src="{{ url_for('static', filename='yarn_components/bootstrap-editable/js/index.js') }}"></script>
-	<script src="{{ url_for('static', filename='yarn_components/colresizable/colResizable-1.6.min.js') }}"></script>
+	<script src="{{ url_for('static', filename='yarn_components/jquery-resizable-columns/dist/jquery.resizableColumns.min.js') }}"></script>
 
 
 	<script>
@@ -49,6 +50,7 @@
 			search: true,
 			idField: 'puuid',
 			sortable: true,
+			resizable: true,
 			detailFormatter: detailFormatter,
 			icons: {
 				refresh: 'fa fa-refresh',
@@ -240,11 +242,15 @@
 		htmlData.push('</div>');
 		htmlData.push('<i class="buttonSeperator"></i>');	
 		htmlData.push('<div class="buttonItem">');
-		if (row['pkg_url'].includes('WSAccessKey')) {
-		    htmlData.push('<a class="download" href="' + row['pkg_url'] + '" title="Download Patch" target=_blank>');
-        } else {
-		    htmlData.push('<a class="download" href="/mp-content' + row['pkg_url'] + '" title="Download Patch" target=_blank>');
-        }
+		if (row['pkg_url'] == null || row['pkg_url'] == "") {
+		    htmlData.push('<a class="download disabled" href="javascript:void(0)" title="Download Patch">');
+		} else  {    
+			if (row['pkg_url'].includes('WSAccessKey')) {
+				htmlData.push('<a class="download" href="' + row['pkg_url'] + '" title="Download Patch" target=_blank>');
+			} else {
+				htmlData.push('<a class="download" href="/mp-content' + row['pkg_url'] + '" title="Download Patch" target=_blank>');
+			}
+		}
 		htmlData.push('<i class="fa fa-download fa-lg"></i></a>');
 		htmlData.push('</div>');
 		htmlData.push('</div>');

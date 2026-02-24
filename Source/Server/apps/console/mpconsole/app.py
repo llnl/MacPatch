@@ -1,13 +1,22 @@
+# ----------------------------------------------------------
+# MacPatch Admin Console
+# - 3.9.4
+# - Implemented Azure AD Auth using Microsoft msal library
+# - Session is now managed using Redis
+#
+# ----------------------------------------------------------
 import os
 import json
 import sys
-from flask import Flask, session, g
+from flask import Flask, session, g, request, url_for, redirect, abort, flash
 from flask_sqlalchemy import SQLAlchemy
 from flask_login import LoginManager, current_user
+from flask_session import Session
 from flask_caching import Cache
 from flask_cors import CORS
 from pymysql import OperationalError as PyOperationalError
-from datetime import timedelta
+from datetime import timedelta, datetime
+from dateutil.parser import parse as dateParse
 
 import logging
 import logging.handlers
@@ -18,6 +27,7 @@ from mpconsole.mplogger import *
 db = SQLAlchemy()
 cors = CORS()
 cache = Cache()
+_session = Session()
 
 # Configure authentication
 login_manager = LoginManager()
@@ -30,6 +40,12 @@ def create_app(config_object=Config):
 	# Read-in Config Data
 	app.config.from_object(config_object)
 
+	# Setup Logging
+	setup_logging(app)
+	
+	# Define & init session for Redis
+	_session.init_app(app)
+
 	# Jinja Options
 	app.jinja_env.trim_blocks = True
 	app.jinja_env.lstrip_blocks = True
@@ -40,10 +56,50 @@ def create_app(config_object=Config):
 
 	@app.before_request
 	def before_request():
-		session.permanent = True
-		app.permanent_session_lifetime = timedelta(minutes=15)
-		session.modified = True
-		g.user = current_user
+		if request.endpoint != 'static' or request.endpoint != 'auth.logout' or request.endpoint != 'local_auth.logout':
+			_last_activity = session.get('last_activity')
+			if isinstance(_last_activity, str):
+				# Session filesystem will store the date as dateObj
+				# Redis uses a str for the date
+				_last_activity = dateParse(_last_activity)
+
+			if _last_activity is not None:
+				if (datetime.now() - _last_activity) > timedelta(minutes=app.config['SESSION_TIMEOUT_MINUTES']):
+					log_Debug(f"[before_request][{request.endpoint}]: _last_activity is greater than the session timeout.")
+					session.clear()
+					return redirect(url_for('main.index'))
+				
+			session['last_activity'] = datetime.now()
+			g.user = current_user
+			
+	@app.context_processor
+	def checkForSession():
+		# Flask Template context_processor
+		# If session user is not found pass to error handler
+		allowEndpoint = ['main.index', 'auth.login', 'agent.clientDownload']
+		if app.config['LOCAL_AUTH_ALLOWED']:
+			allowEndpoint.append('local_auth.login')
+		
+		if request.endpoint not in allowEndpoint:
+			if app.config['LOCAL_AUTH_ALLOWED']:
+				if session.get('oid_user') is None and session.get('user') is None:
+					log_Error(f"session.get('oid_user') and session.get('user') is None")
+					abort(412)
+			else:
+				if session.get('oid_user') is None:
+					log_Error(f"session.get('oid_user') is None")
+					abort(412)
+
+		# Have to pass something otherwise it errors with None type
+		return {"_foo_": "bar"}
+
+	@app.errorhandler(412)
+	def session_not_found(e):
+		# Using Error 412 as session data not found.
+		# Re-Direct to login
+		log_Error(f"{e}")
+		flash("Your session has expired.")
+		return redirect(url_for('main.index'))
 
 	@app.teardown_request
 	def shutdown_session(exception):
@@ -85,8 +141,6 @@ def initialize_extensions(app):
 	login_manager.init_app(app)
 	migrate.init_app(app, db)
 
-	setup_logging(app)
-
 def register_blueprints(app):
 	from .errors import errors as errors_blueprint
 	app.register_blueprint(errors_blueprint)
@@ -98,8 +152,12 @@ def register_blueprints(app):
 		from .content import content as content_blueprint
 		app.register_blueprint(content_blueprint, url_prefix='/mp-content')
 
-	from .auth import auth as auth_blueprint
-	app.register_blueprint(auth_blueprint, url_prefix='/auth')
+	# Local Auth
+	from .local_auth import local_auth as local_auth_blueprint
+	app.register_blueprint(local_auth_blueprint, url_prefix='/local')
+
+	import mpconsole.auth as auth
+	app.register_blueprint(auth.construct_blueprint(app.config['MSAL_AUTHORITY_CONF']), url_prefix='/auth')
 
 	from .agent import agent as agent_blueprint
 	app.register_blueprint(agent_blueprint, url_prefix='/agent')
@@ -137,8 +195,9 @@ def register_blueprints(app):
 	from .maint import maint as maint_blueprint
 	app.register_blueprint(maint_blueprint, url_prefix='/maint')
 
-	from .mdm import mdm as mdm_blueprint
-	app.register_blueprint(mdm_blueprint, url_prefix='/mdm')
+	# Need to update mptasks, still uses adal
+	#from .mdm import mdm as mdm_blueprint
+	#app.register_blueprint(mdm_blueprint, url_prefix='/mdm')
 
 	return app
 

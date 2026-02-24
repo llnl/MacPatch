@@ -467,7 +467,7 @@ class Inventory:
 		log_Debug(_sqlStrExec)
 
 		try:
-			with db.engine.connect() as sql_con:
+			with db.engine.connect().execution_options(isolation_level="AUTOCOMMIT") as sql_con:
 				sql_con.execute(text(_sqlStrExec))
 				return True
 
@@ -520,7 +520,7 @@ class Inventory:
 		log_Debug(_sqlStr)
 
 		try:
-			with db.engine.connect() as sql_con:
+			with db.engine.connect().execution_options(isolation_level="AUTOCOMMIT") as sql_con:
 				sql_con.execute(text(_sqlStr))
 				return True
 
@@ -573,7 +573,7 @@ class Inventory:
 		log_Debug(_sqlStr)
 
 		try:
-			with db.engine.connect() as sql_con:
+			with db.engine.connect().execution_options(isolation_level="AUTOCOMMIT") as sql_con:
 				sql_con.execute(text(_sqlStr))
 				return True
 
@@ -592,7 +592,7 @@ class Inventory:
 		log_Debug(_sqlStr)
 
 		try:
-			with db.engine.connect() as sql_con:
+			with db.engine.connect().execution_options(isolation_level="AUTOCOMMIT") as sql_con:
 				sql_con.execute(text(_sqlStr))
 				return True
 
@@ -629,7 +629,7 @@ class Inventory:
 		log_Debug(_sqlStr)
 
 		try:
-			with db.engine.connect() as sql_con:
+			with db.engine.connect().execution_options(isolation_level="AUTOCOMMIT") as sql_con:
 				sql_con.execute(text(_sqlStr))
 				return True
 
@@ -669,7 +669,7 @@ class Inventory:
 		log_Debug(_sqlStr)
 
 		try:
-			with db.engine.connect() as sql_con:
+			with db.engine.connect().execution_options(isolation_level="AUTOCOMMIT") as sql_con:
 				sql_con.execute(text(_sqlStr))
 				return True
 			

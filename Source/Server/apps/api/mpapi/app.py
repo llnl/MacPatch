@@ -9,7 +9,7 @@ from datetime import datetime, date
 from distutils.version import LooseVersion
 
 from mpapi.config import Config
-from mpapi.extensions import db, migrate, cache
+from mpapi.extensions import db, migrate, cache, aws
 
 def create_app(config_object=Config):
 
@@ -17,6 +17,8 @@ def create_app(config_object=Config):
 	
 	# Read-in Config Data
 	app.config.from_object(config_object)
+	read_siteconfig_server_data(app)
+	setup_logging(app)
 
 	# Add teardown_request to the app, here we ensure the db session is removed after the
 	# request has been completed in any way.
@@ -44,7 +46,7 @@ def create_app(config_object=Config):
 	# This config option will convert all date objects to string
 	app.config['RESTFUL_JSON'] = {'default': json_serial}
 
-	read_siteconfig_server_data(app)
+	
 	register_extensions(app)
 	register_blueprints(app)
 
@@ -71,7 +73,6 @@ def create_app(config_object=Config):
 
 	return app
 
-
 def read_siteconfig_server_data(app):
 
 	data = {}
@@ -96,8 +97,7 @@ def register_extensions(app):
 	db.init_app(app)
 	migrate.init_app(app, db)
 	cache.init_app(app, config={'CACHE_TYPE': 'simple'})
-
-	setup_logging(app)
+	aws.init_app(app)
 
 def register_blueprints(app):
 

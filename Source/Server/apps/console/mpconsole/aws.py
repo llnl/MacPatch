@@ -107,28 +107,72 @@ class MPaws:
 	def getS3Client(self):
 		s3Client = None
 		if current_app.config['USE_AWS_S3']:
-			log_Error('current_app.config[USE_AWS_S3]')
-			log_Error('key: '+current_app.config['AWS_S3_KEY'])
-			log_Error('secret: '+current_app.config['AWS_S3_SECRET'])
-			log_Error('current_app.config[USE_AWS_S3]')
+			try:
+				log_Error('current_app.config[USE_AWS_S3]')
+				log_Error('key: '+current_app.config['AWS_S3_KEY'])
+				log_Error('secret: '+current_app.config['AWS_S3_SECRET'])
+				log_Error('current_app.config[USE_AWS_S3]')
 
-			config = Config(connect_timeout=5, retries={'max_attempts': 0})
+				config = Config(connect_timeout=5, retries={'max_attempts': 0})
 
-			if current_app.config['AWS_S3_REGION'] is not None:
-				s3Client = boto3.client('s3',
-									 aws_access_key_id=current_app.config['AWS_S3_KEY'],
-									 aws_secret_access_key=current_app.config['AWS_S3_SECRET'],
-									 region_name=current_app.config['AWS_S3_REGION'],
-									 config=config)
-			else:
-				s3Client = boto3.client('s3',
-									 aws_access_key_id=current_app.config['AWS_S3_KEY'],
-									 aws_secret_access_key=current_app.config['AWS_S3_SECRET'],
-									 config=config)
+				if current_app.config['AWS_S3_REGION'] is not None:
+					s3Client = boto3.client('s3',
+										aws_access_key_id=current_app.config['AWS_S3_KEY'],
+										aws_secret_access_key=current_app.config['AWS_S3_SECRET'],
+										region_name=current_app.config['AWS_S3_REGION'],
+										config=config)
+				else:
+					s3Client = boto3.client('s3',
+										aws_access_key_id=current_app.config['AWS_S3_KEY'],
+										aws_secret_access_key=current_app.config['AWS_S3_SECRET'],
+										config=config)
+			except KeyError as e:
+				log_Error(f'Missing configuration key: {e}')
+				raise
+			except Exception as e:
+				log_Error(f'Error creating S3 client: {str(e)}')
+				raise
+			
 
 		return s3Client
 
 	def fileExistsInS3(self, filePath):
+		try:
+			if not self.s3Client:
+				log_Error("S3 client is not initialized")
+				return False
+				
+			if not filePath:
+				log_Error("File path is empty or None")
+				return False
+				
+			self.s3Client.head_object(
+				Bucket=current_app.config['AWS_S3_BUCKET'], 
+				Key=filePath
+			)
+			log_Error(f"File exists: {filePath}")
+			return True
+			
+		except ClientError as e:
+			error_code = e.response['error']['code'] if 'error' in e.response else e.response.get('Error', {}).get('Code', '')
+			
+			if error_code == '404':
+				log_Error(f"File does not exist: {filePath}")
+				return False
+			else:
+				# Other errors (permissions, bucket doesn't exist, etc.)
+				log_Error(f"Error checking file existence for {filePath}: {str(e)}")
+				return False
+				
+		except KeyError as e:
+			log_Error(f"Missing configuration: {e}")
+			return False
+			
+		except Exception as e:
+			log_Error(f"Unexpected error checking file {filePath}: {str(e)}")
+			return False
+
+	def fileExistsInS3OLD(self, filePath):
 		try:
 			self.s3Client.head_object(Bucket=current_app.config['AWS_S3_BUCKET'], Key=filePath)
 			log_Error("File Exists")
@@ -143,4 +187,3 @@ class MPaws:
 		sw_url = self.s3Client.generate_presigned_url('get_object', Params=params)
 		log_Error(sw_url)
 		return sw_url
-

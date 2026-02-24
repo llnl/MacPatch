@@ -2,6 +2,7 @@
 
 {% block styles %}
 	{{ super() }}
+	<link href="{{ url_for('static', filename='yarn_components/jquery-resizable-columns/dist/jquery.resizableColumns.css') }}" rel="stylesheet">
 	<link href="{{ url_for('static', filename='yarn_components/bootstrap-table/dist/bootstrap-table.css') }}" rel="stylesheet">
 {%  endblock %}
 
@@ -18,7 +19,7 @@ Clients - All
 	{{ super() }}
 	<script src="{{ url_for('static', filename='yarn_components/bootstrap-table/dist/bootstrap-table.min.js') }}"></script>
 	<script src="{{ url_for('static', filename='yarn_components/bootstrap-table/dist/extensions/resizable/bootstrap-table-resizable.min.js') }}"></script>
-	<script src="{{ url_for('static', filename='yarn_components/colresizable/colResizable-1.6.min.js') }}"></script>
+	<script src="{{ url_for('static', filename='yarn_components/jquery-resizable-columns/dist/jquery.resizableColumns.min.js') }}"></script>
 	<script>
 	$( document ).ready(function()
 	{
@@ -33,7 +34,7 @@ Clients - All
 				idField: 'cuuid',
 				sortable: true,
 				showColumns: true,
-
+				resizable: true,
 				columns: [
 				{% for col in colNames %}
 				{

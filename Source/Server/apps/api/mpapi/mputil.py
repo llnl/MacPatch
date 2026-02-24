@@ -12,11 +12,17 @@ import hashlib
 import sys
 import json
 import os.path
+import pwd
+import grp
+import os
 import hmac
 from ldap3 import Server, Connection, ALL, AUTO_BIND_NO_TLS, SUBTREE, ALL_ATTRIBUTES
 from itsdangerous.url_safe import URLSafeTimedSerializer as Serializer
 from itsdangerous import BadSignature, SignatureExpired
 from werkzeug.security import check_password_hash
+
+import jwt
+from datetime import datetime, timedelta
 
 from cryptography.exceptions import *
 from cryptography.hazmat.backends import default_backend
@@ -341,6 +347,29 @@ def isValidToken(user, token):
 		return False
 
 def verify_auth_token(token):
+	try:
+		log_Info("verify_auth_token try")
+		log_Info(f"token: {token}")
+		data = jwt.decode(
+			token,
+			current_app.config['SECRET_KEY'],
+			#leeway=timedelta(seconds=10),
+			#leeway=30,
+			algorithms=["HS256"],
+			verify=True, options={'verify_exp':False}
+		)
+		log_Info(f"verify_auth_token: {data}")
+		log_Info(f"verify_auth_token: {data['id']}")
+		return data['id']
+	except jwt.exceptions.ExpiredSignatureError:
+		log_Error("[verify_auth_token]: Token has expired")
+		return "SignatureExpired"
+	except Exception as e:
+		log_Error(f"[verify_auth_token][Invalid Token]: {e}")
+		return "BadSignature"
+	
+
+def verify_auth_tokenOLD(token):
 	s = Serializer(current_app.config['SECRET_KEY'])
 	try:
 		data = s.loads(token)
@@ -542,4 +571,12 @@ def rowWithDefault(obj,attribute,defaultValue=None):
 	else:
 		return defaultValue
 
+# ----------------------------------------------------------------------------
+'''
+	FileSystem Methods
+'''
 
+def serverCHOWN(path):
+	uid = pwd.getpwnam(current_app.config['SRV_OWNER']).pw_uid
+	gid = grp.getgrnam(current_app.config['SRV_GROUP']).gr_gid
+	os.chown(path, uid, gid)

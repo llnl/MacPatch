@@ -105,18 +105,22 @@ class UploadAgentPackages(MPResource):
 		upload_dir = os.path.join(current_app.config['AGENT_CONTENT_DIR'], agent_id)
 		_files = [fBase, fUpdate, fAgent]
 		if not os.path.isdir(upload_dir):
+			log_Info(f"Create directory {upload_dir} for agent files.")
 			os.makedirs(upload_dir)
+			serverCHOWN(upload_dir)
 
 		for f in _files:
-			log_Debug('Saving: %s' % (f.filename))
+			log_Info(f"Saving file: {f.filename}")
 			filename = secure_filename(f.filename)
 			_pkg_file_path = os.path.join(upload_dir, filename)
 
 			if os.path.exists(_pkg_file_path):
-				log_Debug('Removing existing agent file (%s)' % (_pkg_file_path))
+				log_Info(f"Removing existing agent file ({_pkg_file_path})")
 				os.remove(_pkg_file_path)
 
 			f.save(_pkg_file_path)
+			serverCHOWN(_pkg_file_path)
+			log_Info(f"File {_pkg_file_path} saved.")
 			if "Base.pkg" in f.filename:
 				fBaseHash = fileHashSHA1(_pkg_file_path)
 			elif "Updater.pkg" in f.filename:

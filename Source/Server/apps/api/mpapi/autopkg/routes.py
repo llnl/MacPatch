@@ -24,6 +24,7 @@ class AddAutoPKGPatch(MPResource):
 	def post(self, token):
 
 		try:
+			log_Info(f"[AddAutoPKGPatch][POST] verify_auth_token")
 			_user = verify_auth_token(token)
 			if not _user or (_user == "BadSignature" or _user == "SignatureExpired"):
 				return {"result": '', "errorno": 100, "errormsg": 'Failed to verify token'}, 401
@@ -242,7 +243,7 @@ class UploadAutoPKGPatch(MPResource):
 		db.session.commit()
 
 	def md5(self, fname):
-		hash_md5 = hashlib.md5()
+		hash_md5 = hashlib.md5(usedforsecurity=False)
 		with open(fname, "rb") as f:
 			for chunk in iter(lambda: f.read(4096), b""):
 				hash_md5.update(chunk)

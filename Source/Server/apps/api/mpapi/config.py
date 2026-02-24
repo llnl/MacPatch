@@ -36,7 +36,9 @@ class Config(object):
 	# avenue for clients to communicate.
 	SRV_HOST            	= '127.0.0.1'
 	SRV_PORT            	= 3601
-	JSON_SORT_KEYS			= False
+	JSON_SORT_KEYS		= False
+	SRV_OWNER		= os.environ.get('SRV_OWNER') or 'www-data'
+	SRV_GROUP		= os.environ.get('SRV_GROUP') or 'www-data'
 
 	# URL Options
 	API_PREFIX          	= 'api'
@@ -84,11 +86,12 @@ class Config(object):
 
 	# Content
 	CONTENT_DIR             	= MP_ROOT_DIR+'/Content'
-	WEB_CONTENT_DIR 	    	= MP_ROOT_DIR+'Content/Web'
-	AGENT_CONTENT_DIR       	= MP_ROOT_DIR+'Content/Web/clients'
+	WEB_CONTENT_DIR 	    	= MP_ROOT_DIR+'/Content/Web'
+	AGENT_CONTENT_DIR       	= MP_ROOT_DIR+'/Content/Web/clients'
 	PATCH_CONTENT_DIR       	= MP_ROOT_DIR+'/Content/Web/patches'
 
 	ALLOW_CONTENT_DOWNLOAD		= as_bool(os.environ.get('ALLOW_CONTENT_DOWNLOAD') or 'no')
+	AWS_S3_BUCKET_AS_DEFAULT	= as_bool(os.environ.get('AWS_S3_BUCKET_AS_DEFAULT') or 'no')
 
 	# Inventory
 	# Process types: DB, File, Hybrid
