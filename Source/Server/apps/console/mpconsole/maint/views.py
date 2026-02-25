@@ -1,5 +1,4 @@
 from flask import render_template, request
-from flask_login import login_required
 from sqlalchemy import text
 
 import json
@@ -11,7 +10,7 @@ from mpconsole.app import db, login_manager
 from mpconsole.model import *
 from mpconsole.modes import *
 from mpconsole.mputil import *
-
+from mpconsole.app_decorators import login_required
 
 @maint.route('/maint')
 @login_required

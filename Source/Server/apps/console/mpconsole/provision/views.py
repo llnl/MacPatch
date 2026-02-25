@@ -1,5 +1,4 @@
 from flask import render_template, request, session
-from flask_security import login_required
 import json
 import uuid
 import base64
@@ -13,6 +12,7 @@ from mpconsole.modes import *
 from mpconsole.mplogger import *
 from mpconsole.mputil import *
 from mpconsole.aws import *
+from mpconsole.app_decorators import login_required
 
 '''
 	-------------------------------------------------

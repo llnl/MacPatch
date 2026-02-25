@@ -1,6 +1,6 @@
 {
 	"name": "MacPatch",
-	"version": "3.8.0",
+	"version": "3.9.4",
 	"description": "MacPatch",
 	"author": "Charles Heizer",
 	"license": "GPL-2.0-only",
@@ -17,7 +17,7 @@
 		"brace": "^0.11.1",
 		"chart.js": "^2.9.4",
 		"chosen-js": "^1.8.7",
-		"colresizable": "^1.6.0",
+		"jquery-resizable-columns": "^0.2.3",
 		"font-awesome": "^4.7.0",
 		"interactjs": "^1.10.27",
 		"jQuery-QueryBuilder": "^3.0.0",

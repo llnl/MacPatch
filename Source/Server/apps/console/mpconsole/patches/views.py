@@ -1,6 +1,5 @@
 from flask import render_template, request, session, redirect, url_for
 from werkzeug.utils import secure_filename
-from flask_security import login_required
 from sqlalchemy import text, or_
 from sqlalchemy.orm.session import make_transient
 
@@ -25,6 +24,7 @@ from mpconsole.modes import *
 from mpconsole.mplogger import *
 from mpconsole.mputil import *
 from mpconsole.aws import *
+from mpconsole.app_decorators import login_required
 
 '''
 ----------------------------------------------------------------
@@ -151,7 +151,7 @@ def applePatchWizard(akey):
 		desc = desc.replace("</html>", "")
 		desc = desc.replace("</head>", "")
 		desc = desc.replace("</body>", "")
-		replaced = re.sub('<style([\S\s]*?)>([\S\s]*?)<\/style>', '', desc)
+		replaced = re.sub(r'<style.*?>.*?</style>', '', desc, flags=re.DOTALL)
 		setattr(cList,'description64',replaced)
 
 	cListCols = ApplePatch.__table__.columns
@@ -290,7 +290,12 @@ def customList():
 
 		if _row['pkg_useS3'] == 1:
 			if current_app.config.get('USE_AWS_S3'):
-				_row['pkg_url'] = _aws.getS3UrlForPatch(_row['puuid'])
+				_res = _aws.getS3UrlForPatch(_row['puuid'])
+				if _res != "None":
+					_row['pkg_url'] = _res
+				else:
+					print(_dict)
+					_row['pkg_url'] = ""
 			else:
 				_row['pkg_url'] = ""
 

@@ -1,5 +1,4 @@
 from flask import render_template, request, session
-from flask_security import login_required
 from sqlalchemy import desc
 from werkzeug.security import generate_password_hash
 import json
@@ -15,6 +14,7 @@ from mpconsole.app import db
 from mpconsole.model import *
 from mpconsole.modes import *
 from mpconsole.mplogger import *
+from mpconsole.app_decorators import login_required
 
 ''' Global '''
 
@@ -613,7 +613,7 @@ class logline(object):  # no instance of this class should be created
 	def parseLine(self,line):
 		_date = line.split(",")
 		self.date = _date[0]
-		x = re.search('\[(.*?)\]\[(.*?)\]', line)
+		x = re.search(r'\[(.*?)\]\[(.*?)\]', line)
 		self.app = x.group(1)
 		self.level = x.group(2)
 		self.text = line.split("---")[1]

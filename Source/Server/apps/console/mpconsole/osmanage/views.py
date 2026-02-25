@@ -1,5 +1,4 @@
 from flask import render_template, request, send_file
-from flask_security import login_required
 from datetime import *
 import json
 from datetime import datetime
@@ -15,6 +14,7 @@ from mpconsole.model import *
 from mpconsole.modes import *
 from mpconsole.mplogger import *
 from mpconsole.clients.views import revGroupSWRes
+from mpconsole.app_decorators import login_required
 
 '''
 	This method queries the DB for all uploaded profiles
@@ -109,7 +109,7 @@ def profileEdit(profile_id):
 	#pData = str(pData, errors='replace')
 
 	# Using RE get the data between <?xml ... </plist>
-	stringlist = re.findall('<\?.+</plist>', pData, re.DOTALL)
+	stringlist = re.findall(r"<\?.+</plist>", pData, re.DOTALL)
 	pData2 = ""
 	pretty_string = ""
 	if len(stringlist) >= 1:
@@ -709,10 +709,12 @@ def osConfig():
 	-------------------------------------------
 '''
 def escapeStringForACEEditor(data_string):
-	result = ""
-	result = data_string.replace('`','\`')
-	result = result.replace('${','\${')
-	result = result.replace('}','\}')
+	"""
+	Escapes special characters for ACE Editor in a string.
+	"""
+	result = data_string.replace('`', r'\`')
+	result = result.replace('${', r'\${')
+	result = result.replace('}', r'\}')
 	return result
 
 def json_serial(obj):

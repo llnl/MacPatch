@@ -1,5 +1,4 @@
 from flask import render_template, session, request, current_app
-from flask_security import login_required
 from flask_cors import cross_origin
 from sqlalchemy import text, or_, desc
 from datetime import datetime
@@ -17,6 +16,7 @@ from mpconsole.modes import *
 from mpconsole.mplogger import *
 from mpconsole.mputil import *
 from mpconsole.mptasks import MPIntune, MPTaskJobs
+from mpconsole.app_decorators import login_required
 
 
 @mdm.route('/enrolledDevices')

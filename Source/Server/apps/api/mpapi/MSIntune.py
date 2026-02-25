@@ -1,3 +1,5 @@
+# Deprecated no longer using Intune
+# Might come back to it, but will need to update to MSAL module
 import adal
 import uuid
 import requests

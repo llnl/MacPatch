@@ -1,5 +1,4 @@
 from flask import render_template, request
-from flask_security import login_required
 from datetime import datetime
 import json
 import uuid
@@ -9,6 +8,7 @@ from mpconsole.app import db, login_manager
 from mpconsole.model import *
 from mpconsole.modes import *
 from mpconsole.mplogger import *
+from mpconsole.app_decorators import login_required
 
 '''
 ----------------------------------------------------------------

@@ -1,5 +1,4 @@
 from flask import render_template, request, session
-from flask_security import login_required
 from werkzeug.utils import secure_filename
 from sqlalchemy.orm.session import make_transient
 from sqlalchemy.sql import text
@@ -18,6 +17,7 @@ from mpconsole.modes import *
 from mpconsole.mplogger import *
 from mpconsole.mputil import *
 from mpconsole.aws import *
+from mpconsole.app_decorators import login_required
 
 '''
 	-------------------------------------------------
@@ -558,7 +558,7 @@ def swGroupTasksSave(id):
 		qData = MpSoftwareTasksData()
 
 	setattr(qData, 'gid', id)
-	setattr(qData, 'gDataHash', hashlib.md5(tData.encode('utf-8')).hexdigest())
+	setattr(qData, 'gDataHash', hashlib.md5(tData.encode('utf-8'), usedforsecurity=False).hexdigest())
 	setattr(qData, 'gData', tData)
 	setattr(qData, 'mdate', datetime.now())
 	setattr(qGroup, 'mdate', datetime.now())
@@ -983,7 +983,7 @@ def saveSoftwareFile(suuid, file):
 		log_Info('_file_path (%s)' % (_file_path))
 		file.save(_file_path)
 
-		md5 = hashlib.md5()
+		md5 = hashlib.md5(usedforsecurity=False)
 		with open(_file_path,'rb') as f:
 			for chunk in iter(lambda: f.read(8192), b''):
 				md5.update(chunk)
@@ -1026,7 +1026,7 @@ def saveSoftwareFileToTMP(suuid, file):
 		log_Info('Saving file to (%s)' % (_file_path))
 		file.save(_file_path)
 
-		result['fileHash'] = hashlib.md5(open(_file_path, 'rb').read()).hexdigest()
+		result['fileHash'] = hashlib.md5(open(_file_path, 'rb').read(),usedforsecurity=False).hexdigest()
 		result['fileSize'] = (os.path.getsize(_file_path)/float(1000))
 
 	return result

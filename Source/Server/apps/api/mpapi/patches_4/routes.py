@@ -7,13 +7,12 @@ from datetime import datetime
 import json
 
 from . import *
-from mpapi.app import db
+from mpapi.app import db, aws
 from mpapi.mputil import *
 from mpapi.model import *
 from mpapi.mplogger import *
 from .. wsresult import *
 from .. shared.patches import *
-from .. mpaws import *
 
 parser = reqparse.RequestParser()
 
@@ -27,7 +26,6 @@ class PatchGroupPatches(MPResource):
 
 	def get(self, client_id, all=None):
 
-		aws = MPaws()
 		wsResult = WSResult()
 		wsData = WSData()
 		wsData.data = {}
@@ -70,10 +68,10 @@ class PatchGroupPatches(MPResource):
 				for t in _third_all:
 					patch = t.asDict
 					# Add S3 Support
-					if 'pkg_useS3' in patch:
-						if patch['pkg_useS3'] == 1:
-							s3url = aws.getS3UrlForPatch(patch['puuid'])
-							patch['pkg_url'] = s3url
+					#if 'pkg_useS3' in patch:
+					#	if patch['pkg_useS3'] == 1:
+					#		s3url = aws.getS3UrlForPatch(patch['puuid'])
+					#		patch['pkg_url'] = s3url
 
 					del patch['pkg_path']
 					del patch['cve_id']
@@ -100,10 +98,10 @@ class PatchGroupPatches(MPResource):
 								if row.patch_id == tRow.puuid:
 									patch = tRow.asDict
 									# Add S3 Support
-									if 'pkg_useS3' in patch:
-										if patch['pkg_useS3'] == 1:
-											s3url = aws.getS3UrlForPatch(patch['puuid'])
-											patch['pkg_url'] = s3url
+									#if 'pkg_useS3' in patch:
+									#	if patch['pkg_useS3'] == 1:
+									#		s3url = aws.getS3UrlForPatch(patch['puuid'])
+									#		patch['pkg_url'] = s3url
 
 									del patch['pkg_path']
 									del patch['cve_id']

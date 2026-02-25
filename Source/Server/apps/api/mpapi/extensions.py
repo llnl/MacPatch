@@ -16,6 +16,9 @@ if useSACache:
     from flask_caching import Cache
     cache = Cache()
 
+    from . mpaws import MPaws
+    aws = MPaws()
+
 else:
 
     from flask import Flask
@@ -28,3 +31,6 @@ else:
 
     from flask_caching import Cache
     cache = Cache()
+
+    from . mpaws import MPaws
+    aws = MPaws()

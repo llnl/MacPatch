@@ -1,5 +1,4 @@
 from flask import render_template, request, session
-from flask_security import login_required
 import json
 import sys
 
@@ -10,6 +9,7 @@ from .  import reports
 from mpconsole.app import db, login_manager
 from mpconsole.model import *
 from mpconsole.mplogger import *
+from mpconsole.app_decorators import login_required
 
 # This is a UI Request
 @reports.route('/new')

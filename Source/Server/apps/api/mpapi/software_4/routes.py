@@ -8,7 +8,7 @@ import base64
 #from flask_sqlalchemy_cache import FromCache
 
 from . import *
-from mpapi.app import db
+from mpapi.app import db, aws
 from mpapi.mputil import *
 from mpapi.model import *
 from mpapi.mplogger import *
@@ -210,6 +210,46 @@ class SoftwareProvisionDataForTaskID(MPResource):
 			log_Error('[SoftwareProvisionDataForTaskID][Get][Exception][Line: {}] CUUID: {} Message: {}'.format(exc_tb.tb_lineno, cuuid, message))
 			return wsResult.resultNoSignature(errorno=500, errormsg=message), 500
 
+class SoftwarePackageDownload(MPResource):
+
+	def __init__(self):
+		self.reqparse = reqparse.RequestParser()
+		super(SoftwarePackageDownload, self).__init__()
+
+	def get(self, suuid):
+
+		wsResult = WSResult()
+		wsData = WSData()
+		wsData.data = {}
+		wsData.type = 'SoftwareDownload'
+		wsResult.result = wsData
+
+
+		_sw = MpSoftware.query.filter(MpSoftware.suuid == suuid).first()
+		if _sw is not None:
+			_result = f"/mp-content{_sw.sw_url}"
+			if _sw.sw_useS3 == 1:
+				_result = aws.getS3UrlForSoftware(_sw.sw_url)
+
+				wsResult.errorno = 200
+				wsResult.errormsg = ''
+				wsData.data = {'data':_result}
+				wsResult.data = wsData.toDict()
+				return wsResult.resultWithSignature(), 200
+			else:
+				wsResult.errorno = 412
+				wsResult.errormsg = 'Package is not setup for S3'
+				wsData.data = {}
+				wsResult.data = wsData.toDict()
+				return wsResult.resultWithSignature(), 412
+			
+		else:
+			wsResult.errorno = 404
+			wsResult.errormsg = 'Package not found'
+			wsData.data = {}
+			wsResult.data = wsData.toDict()
+			return wsResult.resultWithSignature(), 404
+
 # ----------------------------------
 # Private
 # ----------------------------------
@@ -319,6 +359,7 @@ def swPackageDataNew(swID, sw):
 				  "description": s['sDescription'],
 				  "reboot": str(s['sReboot']),
 				  "sw_type": str(s['sw_type']),
+				  "sw_useS3": str(s['sw_useS3']),
 				  "sw_url": s['sw_url'],
 				  "sw_hash": s['sw_hash'],
 				  "sw_size": str(s['sw_size']),
@@ -362,3 +403,4 @@ software_4_api.add_resource(SoftwareTasksForGroup,				'/sw/tasks/<string:clientI
 software_4_api.add_resource(SoftwareTasksForGroup,				'/sw/tasks/<string:clientID>/<string:groupName>/<string:osver>', endpoint='swTasksFilter')
 
 software_4_api.add_resource(SoftwareProvisionDataForTaskID,		'/sw/provision/task/<string:taskID>/<string:cuuid>')
+software_4_api.add_resource(SoftwarePackageDownload,			'/sw/download/<string:suuid>')

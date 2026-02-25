@@ -2,6 +2,7 @@
 
 {% block styles %}
 	{{ super() }}
+	<link href="{{ url_for('static', filename='yarn_components/jquery-resizable-columns/dist/jquery.resizableColumns.css') }}" rel="stylesheet">
 	<link href="{{ url_for('static', filename='yarn_components/bootstrap-table/dist/bootstrap-table.css') }}" rel="stylesheet">
 	<link href="{{ url_for('static', filename='css/bootstrap-table-editable.css') }}" rel="stylesheet">
 	<style type="text/css">
@@ -243,7 +244,7 @@ Client Group - {{group_name}}
 	{{ super() }}
 	<script src="{{ url_for('static', filename='yarn_components/bootstrap-table/dist/bootstrap-table.min.js') }}"></script>
 	<script src="{{ url_for('static', filename='yarn_components/bootstrap-table/dist/extensions/resizable/bootstrap-table-resizable.min.js') }}"></script>
-	<script src="{{ url_for('static', filename='yarn_components/colresizable/colResizable-1.6.min.js') }}"></script>
+	<script src="{{ url_for('static', filename='yarn_components/jquery-resizable-columns/dist/jquery.resizableColumns.min.js') }}"></script>
 	<script src="{{ url_for('static', filename='static_components/bootstrap-table-editable/bootstrap-table-editable.js') }}"></script>
 	<script src="{{ url_for('static', filename='yarn_components/bootstrap-editable/js/index.js') }}"></script>
 	<script src="{{ url_for('static', filename='yarn_components/moment/moment.js') }}"></script>
@@ -263,7 +264,7 @@ Client Group - {{group_name}}
 			pageList: ['10', '25', '50', '100', 'All'],
 			search: true,
 			showRefresh: true,
-			resizable: false,
+			resizable: true,
 			sortable: true,
 			showColumns: true,
 			idField: 'cuuid',
@@ -325,6 +326,7 @@ Client Group - {{group_name}}
 			pagination: true,
 			sidePagination: "client",
 			showRefresh: true,
+			resizable: true,
 			idField: 'cmd',
 			columns: [
 				{% for tcol in tasksCols %}
@@ -414,7 +416,6 @@ Client Group - {{group_name}}
 			showColumns: true,
 			idField: 'user_id',
 			uniqueId: 'user_id',
-
 			columns: [
 			{
 				field: 'operate',

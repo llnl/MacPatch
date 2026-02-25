@@ -2,6 +2,7 @@
 
 {% block styles %}
 	{{ super() }}
+	<link href="{{ url_for('static', filename='yarn_components/jquery-resizable-columns/dist/jquery.resizableColumns.css') }}" rel="stylesheet">
 	<link href="{{ url_for('static', filename='yarn_components/bootstrap-table/dist/bootstrap-table.css') }}" rel="stylesheet">
 	<link href="{{ url_for('static', filename='css/bootstrap-table-editable.css') }}" rel="stylesheet">
 	<style type="text/css">
@@ -22,7 +23,7 @@
 <div class="container-fluid">
 	<div class="row">
 		<div class="col-lg-6 col-xs-12">
-			Client Agent - Deployment
+			Client Agent - Deployment X
 		</div>
 		<div class="col-lg-6 col-xs-12 text-right">
 			<button class="btn btn-default" onclick='download("/mp-content/clients/{{curAgentID}}/MacPatch.pkg.zip")'>
@@ -81,7 +82,7 @@
 	{{ super() }}
 	<script src="{{ url_for('static', filename='yarn_components/bootstrap-table/dist/bootstrap-table.min.js') }}"></script>
 	<script src="{{ url_for('static', filename='yarn_components/bootstrap-table/dist/extensions/resizable/bootstrap-table-resizable.min.js') }}"></script>
-	<script src="{{ url_for('static', filename='yarn_components/colresizable/colResizable-1.6.min.js') }}"></script>
+	<script src="{{ url_for('static', filename='yarn_components/jquery-resizable-columns/dist/jquery.resizableColumns.min.js') }}"></script>
 	<script src="{{ url_for('static', filename='static_components/bootstrap-table-editable/bootstrap-table-editable.js') }}"></script>
 	<script src="{{ url_for('static', filename='yarn_components/bootstrap-editable/js/index.js') }}"></script>
 	<script src="{{ url_for('static', filename='yarn_components/moment/moment.js') }}"></script>
@@ -123,6 +124,7 @@
 			queryParamsType: "limit",
 			sidePagination: "server",
 			showRefresh: true,
+			resizable: true,
 			idField: 'rid',
 			columns: [
 				{
@@ -210,6 +212,7 @@
 			queryParamsType: "limit",
 			sidePagination: "server",
 			showRefresh: true,
+			resizable: true,
 			columns: [
 				{
 					field: 'rowState',

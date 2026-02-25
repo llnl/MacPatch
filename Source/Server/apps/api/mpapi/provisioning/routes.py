@@ -223,11 +223,13 @@ class ProvisionData(MPResource):
 			qGetSW = MpProvisionTask.query.filter(MpProvisionTask.active == 1, MpProvisionTask.scope == scope).order_by(MpProvisionTask.order.asc()).all()
 			qGetSCPre = MpProvisionScript.query.filter(MpProvisionScript.active == 1, MpProvisionScript.scope == scope, MpProvisionScript.type == 0).order_by(MpProvisionScript.order.asc()).all()
 			qGetSCPst = MpProvisionScript.query.filter(MpProvisionScript.active == 1, MpProvisionScript.scope == scope, MpProvisionScript.type == 1).order_by(MpProvisionScript.order.asc()).all()
+			qGetSCFin = MpProvisionScript.query.filter(MpProvisionScript.active == 1, MpProvisionScript.scope == scope, MpProvisionScript.type == 2).order_by(MpProvisionScript.order.asc()).all()
 
 			scriptsPre = []
 			scriptsPost = []
+			scriptsFinish = []
 			tasks = []
-			data = { "tasks": tasks, "scriptsPre": scriptsPre, "scriptsPost": scriptsPost }
+			data = { "tasks": tasks, "scriptsPre": scriptsPre, "scriptsPost": scriptsPost, "scriptsFinish": scriptsFinish }
 
 			if qGetSW is not None:
 				for row in qGetSW:
@@ -248,6 +250,13 @@ class ProvisionData(MPResource):
 					if row is not None:
 						scriptsPost.append(row.asDict)
 				data['scriptsPost'] = scriptsPost
+
+			#print(qGetSCFin)
+			if qGetSCFin is not None:
+					for row in qGetSCFin:
+							if row is not None:
+									scriptsFinish.append(row.asDict)
+					data['scriptsFinish'] = scriptsFinish
 
 			log_Debug('[ProvisionData][Get]: Result: %s' % (data))
 			return {"errorno": 0, "errormsg": '',
@@ -272,6 +281,7 @@ class ProvisionConfig(MPResource):
 		if qGet is not None:
 			rawData = qGet.config
 
+		#print(rawData)
 		return {"errorno": 0, "errormsg": '',
 				"result": {'type': 'MpProvisionConfig', 'data': rawData},
 				'signature': signData(rawData)}, 200
