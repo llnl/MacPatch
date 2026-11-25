@@ -1,0 +1,105 @@
+{
+  "rows": [
+    {
+      "name": "basic",
+      "row": {
+        "name": "Mail",
+        "bundle_identifier": "com.apple.mail",
+        "bundle_short_version": "16.0",
+        "path": "/System/Applications/Mail.app"
+      },
+      "ignore_columns": [],
+      "canonical": "{\"bundle_identifier\":\"com.apple.mail\",\"bundle_short_version\":\"16.0\",\"name\":\"Mail\",\"path\":\"/System/Applications/Mail.app\"}",
+      "row_hash": "9e255edb555cc4405b88244a5561df423ddfefb3fc73d632ed36f3f9d4704b94"
+    },
+    {
+      "name": "key order",
+      "row": {
+        "b": "2",
+        "a": "1"
+      },
+      "ignore_columns": [],
+      "canonical": "{\"a\":\"1\",\"b\":\"2\"}",
+      "row_hash": "21f76dfbfe6dfe21f762080ef484112cf2952974cef30741fd1931e1c6d92112"
+    },
+    {
+      "name": "ignore columns",
+      "row": {
+        "name": "x",
+        "uptime": "123",
+        "pid": "4"
+      },
+      "ignore_columns": [
+        "uptime",
+        "pid"
+      ],
+      "canonical": "{\"name\":\"x\"}",
+      "row_hash": "0229d37e33daae149bf40543a5ce1db4459d10f830d5139279aa2bfd5f6485a1"
+    },
+    {
+      "name": "unicode and slash",
+      "row": {
+        "name": "Café ☕",
+        "path": "/a/b"
+      },
+      "ignore_columns": [],
+      "canonical": "{\"name\":\"Café ☕\",\"path\":\"/a/b\"}",
+      "row_hash": "5d1560ca307c6397e7770d6ce1e5d81f0fe40274ed1f0a72ec2efd84f744ec12"
+    },
+    {
+      "name": "null and empty",
+      "row": {
+        "a": null,
+        "b": ""
+      },
+      "ignore_columns": [],
+      "canonical": "{\"a\":\"\",\"b\":\"\"}",
+      "row_hash": "a5b12f7b43403bf37bb16ec811a222940f9b038c2081df6c2a4b83c0e0778d96"
+    },
+    {
+      "name": "numbers become strings",
+      "row": {
+        "n": 5,
+        "f": 1.5
+      },
+      "ignore_columns": [],
+      "canonical": "{\"f\":\"1.5\",\"n\":\"5\"}",
+      "row_hash": "690b88e0089a62b4146ddd2fe3ebd2a32af2bceadf6fb12ecccb14e485d9615f"
+    },
+    {
+      "name": "quotes",
+      "row": {
+        "a": "he said \"hi\"\n"
+      },
+      "ignore_columns": [],
+      "canonical": "{\"a\":\"he said \\\"hi\\\"\\n\"}",
+      "row_hash": "d23fa9a929662e91a23e31dd02a8d31e872014fa298e25b390c75aac7138585c"
+    }
+  ],
+  "results": [
+    {
+      "name": "three",
+      "row_hashes": [
+        "9afeb0f2b203f254312ec8ded441d0318b7c34c57f8695ede42d2215a30c0960",
+        "d1c5b45e236f653abc1ed23bd5f2bafada6b49b4a173911e502a8bc5e89d8528",
+        "8402b071e59007379058b53a50c0d377d706d70fd1c42588be2a908685a46e2c"
+      ],
+      "result_hash": "25d0ffc7816606ead43fd1139d28e5f474b9e7ed13c97d5cf40629879ca63a06"
+    },
+    {
+      "name": "empty",
+      "row_hashes": [],
+      "result_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "duplicates and order",
+      "row_hashes": [
+        "8402b071e59007379058b53a50c0d377d706d70fd1c42588be2a908685a46e2c",
+        "9afeb0f2b203f254312ec8ded441d0318b7c34c57f8695ede42d2215a30c0960",
+        "9afeb0f2b203f254312ec8ded441d0318b7c34c57f8695ede42d2215a30c0960",
+        "d1c5b45e236f653abc1ed23bd5f2bafada6b49b4a173911e502a8bc5e89d8528"
+      ],
+      "result_hash": "25d0ffc7816606ead43fd1139d28e5f474b9e7ed13c97d5cf40629879ca63a06"
+    }
+  ]
+}

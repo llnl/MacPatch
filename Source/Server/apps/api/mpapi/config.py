@@ -1,4 +1,5 @@
 import os
+from urllib.parse import quote
 import secrets
 from dotenv import load_dotenv
 
@@ -155,6 +156,18 @@ class Config(object):
 
 	ALLOW_CONTENT_DOWNLOAD		= as_bool(os.environ.get('ALLOW_CONTENT_DOWNLOAD') or 'no')
 	AWS_S3_BUCKET_AS_DEFAULT	= as_bool(os.environ.get('AWS_S3_BUCKET_AS_DEFAULT') or 'no')
+
+	# Celery (osquery inventory results are applied by a task). Broker: Redis or RabbitMQ.
+	# Same Redis as the console's sessions (REDIS_HOST / REDIS_PORT / REDIS_PASSWORD); CELERY_BROKER_URL overrides.
+	# Database 1 by default so task keys stay apart from the console's session keys (database 0).
+	REDIS_HOST					= os.environ.get('REDIS_HOST') or None      # no default: the API will not start without a broker
+	REDIS_PORT					= int(os.environ.get('REDIS_PORT') or '6379')
+	REDIS_PASSWORD				= os.environ.get('REDIS_PASSWORD') or None
+	REDIS_CELERY_DB				= int(os.environ.get('REDIS_CELERY_DB') or '1')
+	CELERY_BROKER_URL			= os.environ.get('CELERY_BROKER_URL') or (
+		'redis://%s%s:%d/%d' % ((':%s@' % quote(REDIS_PASSWORD, safe='')) if REDIS_PASSWORD else '', REDIS_HOST, REDIS_PORT, REDIS_CELERY_DB)
+		if REDIS_HOST else None)
+	CELERY_TASK_ALWAYS_EAGER	= as_bool(os.environ.get('CELERY_TASK_ALWAYS_EAGER') or 'no')
 
 	# Inventory
 	# Process types: DB, File, Hybrid

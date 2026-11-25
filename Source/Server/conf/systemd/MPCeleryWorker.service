@@ -1,0 +1,26 @@
+[Unit]
+Description=MacPatch API Celery Worker (osquery inventory)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/MacPatch/Server/apps/api
+
+ExecStart=/opt/MacPatch/Server/apps/env/api/bin/celery -A mpapi.celery_app:celery worker \
+    --queues osq --concurrency 4 --loglevel info --hostname osq@%H
+ExecReload=/bin/kill -HUP $MAINPID
+
+# Let a running task finish before stopping
+KillSignal=SIGTERM
+TimeoutStopSec=120
+Restart=on-failure
+RestartSec=5
+
+# Prevent too many open files error
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

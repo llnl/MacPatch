@@ -204,6 +204,9 @@ def register_blueprints(app):
 	from .reports import reports as reports_blueprint
 	app.register_blueprint(reports_blueprint, url_prefix='/reports')
 
+	from .osquery import osquery as osquery_blueprint
+	app.register_blueprint(osquery_blueprint, url_prefix='/osquery')
+
 	from .software import software as software_blueprint
 	app.register_blueprint(software_blueprint, url_prefix='/software')
 

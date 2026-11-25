@@ -143,7 +143,8 @@
 # Logs are saved to: <backup_dir>/backup.log
 # Old backups are automatically cleaned up (keeps last 5)
 #
-# Services managed: MPNginx, MPAPI, MPConsole, MPInventoryD, MPRsyncServer
+# Services managed: MPNginx, MPAPI, MPConsole, MPInventoryD, MPRsyncServer,
+#   MPCeleryWorker (-m servers), MPCeleryBeat (the console server)
 #
 # Typical workflow:
 #   cd /tmp
@@ -214,6 +215,36 @@ MASTER_SERVICES=("MPAPI" "MPInventoryD" "MPRsyncServer")
 
 # Console services
 CONSOLE_SERVICES=("MPConsole")
+
+# Celery services (osquery inventory), Linux/systemd only:
+#   MPCeleryWorker  runs the API's tasks, installed on the API servers (-m)
+#   MPCeleryBeat    the ONE scheduler, installed on the console server (no -m); it needs celery and
+#                   redis only, the API servers' workers run the tasks it queues
+# Both use the shared Redis (REDIS_HOST in .mpglobal, or CELERY_BROKER_URL).
+CELERY_UNITS=("MPCeleryWorker" "MPCeleryBeat")
+SYSTEMD_DIR="/etc/systemd/system"
+
+# Celery services installed on this server (empty on macOS)
+celery_services() {
+    [[ "$platform" == "linux" ]] || return 0
+    local unit
+    for unit in "${CELERY_UNITS[@]}"; do
+        if [ -f "${SYSTEMD_DIR}/${unit}.service" ]; then
+            echo "${unit}"
+        fi
+    done
+}
+
+# Does the config give the API / beat a Redis broker? (REDIS_HOST or CELERY_BROKER_URL in the dotfiles)
+redis_configured() {
+    local f
+    for f in "${MPSERVERBASE}/apps/.mpglobal" "${MPSERVERBASE}/apps/.mpapi" "${MPSERVERBASE}/apps/.mpconsole"; do
+        if [ -f "$f" ] && grep -Eq '^[[:space:]]*(REDIS_HOST|CELERY_BROKER_URL)=[^[:space:]]' "$f" 2>/dev/null; then
+            return 0
+        fi
+    done
+    return 1
+}
 
 # Track which services were actually running before shutdown
 RUNNING_SERVICES=()
@@ -497,6 +528,15 @@ preflight_checks() {
         ((error_count++))
     fi
 
+    # The API refuses to start without a Redis broker (osquery inventory tasks use Celery on the shared
+    # Redis the console already uses), so stop before changing anything rather than after the restart.
+    if $MASTERSERVER && [[ "$platform" == "linux" ]] && ! redis_configured; then
+        echo "ERROR: No Redis host is configured for the API."
+        echo "       Add REDIS_HOST=<shared redis host> (and REDIS_PORT / REDIS_PASSWORD if needed) to"
+        echo "       ${MPSERVERBASE}/apps/.mpglobal, or set CELERY_BROKER_URL, then run the upgrade again."
+        ((error_count++))
+    fi
+
     if [ "$error_count" -gt 0 ]; then
         echo
         echo "Pre-flight checks failed with $error_count error(s)."
@@ -613,6 +653,51 @@ cleanup_old_backups() {
     fi
 }
 
+# Linux: copy the Celery unit this server needs (worker on API servers, beat on the console server),
+# reload systemd, enable it, and remember to start it: a new service was not running before the upgrade.
+# Units that are already installed on a server of the other type are left alone.
+install_celery_units() {
+    [[ "$platform" == "linux" ]] || return 0
+
+    local unit="MPCeleryBeat"
+    if $MASTERSERVER; then
+        unit="MPCeleryWorker"
+    fi
+    local src="${MPSERVERBASE}/conf/systemd/${unit}.service"
+    local dst="${SYSTEMD_DIR}/${unit}.service"
+
+    if [ ! -f "$src" ]; then
+        log_message "WARNING: ${src} not found, ${unit} was not installed"
+        return 0
+    fi
+
+    if ! redis_configured; then
+        log_message "WARNING: REDIS_HOST (or CELERY_BROKER_URL) is not set in .mpglobal/.mpapi/.mpconsole."
+        log_message "WARNING: ${unit} is NOT installed. Add the shared Redis host"
+        log_message "WARNING: to ${MPSERVERBASE}/apps/.mpglobal (REDIS_HOST=..., optional REDIS_PORT/REDIS_PASSWORD), then run:"
+        log_message "WARNING:   cp ${src} ${dst} && systemctl daemon-reload && systemctl enable --now ${unit}"
+        return 0
+    fi
+
+    local changed=true
+    if [ -f "$dst" ] && cmp -s "$src" "$dst"; then
+        changed=false
+    fi
+    if $changed; then
+        log_message "Installing ${unit}.service..."
+        cp "$src" "$dst" && chmod 644 "$dst" || { log_message "WARNING: Failed to install ${dst}"; return 0; }
+        systemctl daemon-reload || log_message "WARNING: systemctl daemon-reload failed"
+    fi
+    systemctl enable "${unit}" >/dev/null 2>&1 || log_message "WARNING: Failed to enable ${unit}"
+
+    # stop_services recorded it when it was running; a new install is started here
+    if ! printf '%s\n' "${RUNNING_SERVICES[@]:-}" | grep -qx "${unit}"; then
+        RUNNING_SERVICES+=("${unit}")
+        echo "${RUNNING_SERVICES[@]}" > "${MPBASEBACK}/running_services.txt"
+        log_message "${unit} is new on this server and will be started"
+    fi
+}
+
 stop_services() {
     log_message "Stopping MacPatch services and tracking which ones are running..."
     local services_to_check=()
@@ -628,6 +713,9 @@ stop_services() {
         # Console-only server
         services_to_check+=("${CONSOLE_SERVICES[@]}")
     fi
+
+    # Celery worker / beat, when installed on this server
+    services_to_check+=($(celery_services))
 
     if [[ "$platform" == "linux" ]]; then
         # Use systemctl for Linux
@@ -764,6 +852,7 @@ verify_services_stopped() {
             else
                 all_services+=("${CONSOLE_SERVICES[@]}")
             fi
+            all_services+=($(celery_services))
 
             for service in "${all_services[@]}"; do
                 if systemctl is-active --quiet "${service}"; then
@@ -809,6 +898,7 @@ verify_services_started() {
     else
         expected_count=$((expected_count + ${#CONSOLE_SERVICES[@]}))
     fi
+    expected_count=$((expected_count + $(celery_services | wc -w)))
 
     while [ $elapsed -lt $timeout ]; do
         running_count=0
@@ -822,6 +912,7 @@ verify_services_started() {
             else
                 all_services+=("${CONSOLE_SERVICES[@]}")
             fi
+            all_services+=($(celery_services))
 
             for service in "${all_services[@]}"; do
                 if systemctl is-active --quiet "${service}"; then
@@ -1002,13 +1093,14 @@ if ! verify_services_stopped "${SERVICE_SHUTDOWN_TIMEOUT}"; then
 
     if [[ "$platform" == "linux" ]]; then
         # Force stop systemd services
-        local all_services=("${CORE_SERVICES[@]}")
+        all_services=("${CORE_SERVICES[@]}")
         if $MASTERSERVER; then
             all_services+=("${MASTER_SERVICES[@]}")
             all_services+=("${CONSOLE_SERVICES[@]}")
         else
             all_services+=("${CONSOLE_SERVICES[@]}")
         fi
+        all_services+=($(celery_services))
 
         for service in "${all_services[@]}"; do
             systemctl kill "${service}" 2>/dev/null || true
@@ -1768,10 +1860,10 @@ log_message "Permissions set successfully"
 if $MASTERSERVER; then
     log_message "Upgrading database schema (master server)..."
 
-    local apps_api_dir="${MPSERVERBASE}/apps/api"
-    local apps_console_dir="${MPSERVERBASE}/apps/console"
-    local config_global="${MPSERVERBASE}/apps/.mpglobal"
-    local config_api="${MPSERVERBASE}/apps/.mpapi"
+    apps_api_dir="${MPSERVERBASE}/apps/api"
+    apps_console_dir="${MPSERVERBASE}/apps/console"
+    config_global="${MPSERVERBASE}/apps/.mpglobal"
+    config_api="${MPSERVERBASE}/apps/.mpapi"
 
     # Backup database config before upgrade
     log_message "Backing up database configuration..."
@@ -1845,6 +1937,9 @@ if $MASTERSERVER; then
 
     log_message "All database migrations completed successfully"
 fi
+
+# Install / refresh the Celery systemd units (Linux): workers on API servers, beat on the console server
+install_celery_units
 
 # Start Services
 if ! start_services; then

@@ -1,0 +1,319 @@
+"""
+osquery inventory in the console (JSON endpoints, the pages are templates on top of these).
+
+Query editor (admin right or local admin)
+    GET    /osquery/packs                       packs with their queries and assigned groups
+    POST   /osquery/packs                       {name, enabled}
+    PUT    /osquery/packs/<id>                  {name, enabled}
+    DELETE /osquery/packs/<id>
+    PUT    /osquery/packs/<id>/groups           {group_ids: [..]}
+    POST   /osquery/packs/<id>/queries          {name, sql, interval, mode, ignore_columns, max_rows, enabled}
+    PUT    /osquery/queries/<id>                same fields, all optional; `version` goes up when `sql` or
+                                                `ignore_columns` change (agents then send a full result)
+    DELETE /osquery/queries/<id>
+Reports (any signed in user)
+    GET /osquery/apps?bundle_id=&name=          who has an app, with versions
+    GET /osquery/client/<cuuid>                 current inventory of one client, grouped by query
+    GET /osquery/history?client_id=&query=&days=&limit=
+"""
+import re
+from datetime import datetime, timedelta
+
+from flask import jsonify, request
+from sqlalchemy import desc, select
+
+from . import osquery
+from mpconsole.app import db
+from mpconsole.app_decorators import login_required
+from mpconsole.model import (InvClientCaps, InvCurrent, InvHistory, InvPackAssignment, InvQuery, InvQueryPack,
+							 InvState, MpClient, MpClientGroups)
+from mpconsole.modes import adminRole, localAdmin
+from mpconsole import osq_core as core
+
+NAME = re.compile(r'^[A-Za-z0-9_.-]{1,64}$')
+MIN_INTERVAL = 60
+MAX_ROWS_LIMIT = 200000
+EDIT_FIELDS = ('name', 'sql', 'interval', 'mode', 'ignore_columns', 'max_rows', 'enabled')
+
+
+def _admin():
+	return adminRole() or localAdmin()
+
+
+def _forbidden():
+	return jsonify(errormsg='Administrator access is required.'), 403
+
+
+def _bad(msg, code=400):
+	return jsonify(errormsg=msg), code
+
+
+def _int(v, lo, hi):
+	return not isinstance(v, bool) and isinstance(v, int) and lo <= v <= hi
+
+
+def _query_dict(q):
+	return {'id': q.id, 'pack_id': q.pack_id, 'name': q.name, 'sql': q.sql, 'interval': q.interval, 'mode': q.mode,
+			'version': q.version, 'ignore_columns': q.ignore_columns or [], 'max_rows': q.max_rows,
+			'enabled': bool(q.enabled)}
+
+
+def _check_query(body, current=None):
+	"""Validate the editable fields present in `body`. Returns (clean dict, error message)."""
+	out = {}
+	if 'name' in body:
+		if not isinstance(body['name'], str) or not NAME.match(body['name']):
+			return None, 'name must be 1-64 letters, digits, _ . or -.'
+		out['name'] = body['name']
+	if 'sql' in body:
+		try:
+			out['sql'] = core.validate_sql(body['sql'])[0]
+		except core.SqlError as e:
+			return None, str(e)
+	if 'interval' in body:
+		if not _int(body['interval'], MIN_INTERVAL, 31 * 86400):
+			return None, 'interval must be %d to %d seconds.' % (MIN_INTERVAL, 31 * 86400)
+		out['interval'] = body['interval']
+	if 'mode' in body:
+		if body['mode'] not in core.MODES:
+			return None, 'mode must be snapshot or diff.'
+		out['mode'] = body['mode']
+	if 'ignore_columns' in body:
+		ic = body['ignore_columns']
+		if not isinstance(ic, list) or len(ic) > 100 or not all(isinstance(c, str) and 0 < len(c) <= 64 for c in ic):
+			return None, 'ignore_columns must be a list of column names.'
+		out['ignore_columns'] = sorted(set(ic))
+	if 'max_rows' in body:
+		if not _int(body['max_rows'], 1, MAX_ROWS_LIMIT):
+			return None, 'max_rows must be 1 to %d.' % MAX_ROWS_LIMIT
+		out['max_rows'] = body['max_rows']
+	if 'enabled' in body:
+		if not isinstance(body['enabled'], (bool, int)):
+			return None, 'enabled must be true or false.'
+		out['enabled'] = 1 if body['enabled'] else 0
+	return out, None
+
+
+# --------------------------------------------------------------------------- packs
+
+@osquery.route('/packs', methods=['GET'])
+@login_required
+def packs():
+	groups = {}
+	for a in InvPackAssignment.query.all():
+		groups.setdefault(a.pack_id, []).append(a.group_id)
+	by_pack = {}
+	for q in InvQuery.query.order_by(InvQuery.name).all():
+		by_pack.setdefault(q.pack_id, []).append(_query_dict(q))
+	return jsonify(data=[{'id': p.id, 'name': p.name, 'enabled': bool(p.enabled), 'updated_at': str(p.updated_at),
+						  'group_ids': sorted(groups.get(p.id, [])), 'queries': by_pack.get(p.id, [])}
+						 for p in InvQueryPack.query.order_by(InvQueryPack.name).all()])
+
+
+@osquery.route('/packs', methods=['POST'])
+@login_required
+def packAdd():
+	if not _admin():
+		return _forbidden()
+	body = request.get_json(silent=True) or {}
+	name = body.get('name')
+	if not isinstance(name, str) or not NAME.match(name):
+		return _bad('name must be 1-64 letters, digits, _ . or -.')
+	if InvQueryPack.query.filter(InvQueryPack.name == name).first():
+		return _bad('A pack with that name exists.', 409)
+	pack = InvQueryPack(name=name, enabled=0 if body.get('enabled') is False else 1)
+	db.session.add(pack)
+	db.session.commit()
+	return jsonify(id=pack.id), 201
+
+
+@osquery.route('/packs/<int:pack_id>', methods=['PUT'])
+@login_required
+def packEdit(pack_id):
+	if not _admin():
+		return _forbidden()
+	pack = db.session.get(InvQueryPack, pack_id)
+	if pack is None:
+		return _bad('Pack not found.', 404)
+	body = request.get_json(silent=True) or {}
+	if 'name' in body:
+		if pack.name == 'default' and body['name'] != 'default':
+			return _bad('The default pack cannot be renamed.')
+		if not isinstance(body['name'], str) or not NAME.match(body['name']):
+			return _bad('name must be 1-64 letters, digits, _ . or -.')
+		if InvQueryPack.query.filter(InvQueryPack.name == body['name'], InvQueryPack.id != pack_id).first():
+			return _bad('A pack with that name exists.', 409)
+		pack.name = body['name']
+	if 'enabled' in body:
+		pack.enabled = 1 if body['enabled'] else 0
+	pack.updated_at = datetime.now()
+	db.session.commit()
+	return jsonify(result='ok')
+
+
+@osquery.route('/packs/<int:pack_id>', methods=['DELETE'])
+@login_required
+def packDelete(pack_id):
+	if not _admin():
+		return _forbidden()
+	pack = db.session.get(InvQueryPack, pack_id)
+	if pack is None:
+		return _bad('Pack not found.', 404)
+	if pack.name == 'default':
+		return _bad('The default pack cannot be deleted.')
+	# explicit deletes: SQLite and older MySQL tables may not enforce ON DELETE CASCADE
+	InvQuery.query.filter(InvQuery.pack_id == pack_id).delete()
+	InvPackAssignment.query.filter(InvPackAssignment.pack_id == pack_id).delete()
+	db.session.delete(pack)
+	db.session.commit()
+	return jsonify(result='ok')
+
+
+@osquery.route('/packs/<int:pack_id>/groups', methods=['PUT'])
+@login_required
+def packGroups(pack_id):
+	if not _admin():
+		return _forbidden()
+	if db.session.get(InvQueryPack, pack_id) is None:
+		return _bad('Pack not found.', 404)
+	ids = (request.get_json(silent=True) or {}).get('group_ids')
+	if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+		return _bad('group_ids must be a list of client group ids.')
+	ids = sorted(set(ids))
+	known = {g for (g,) in db.session.execute(select(MpClientGroups.group_id).where(MpClientGroups.group_id.in_(ids)))} if ids else set()
+	if set(ids) - known:
+		return _bad('Unknown client group: %s' % ', '.join(sorted(set(ids) - known)))
+	InvPackAssignment.query.filter(InvPackAssignment.pack_id == pack_id).delete()
+	for g in ids:
+		db.session.add(InvPackAssignment(pack_id=pack_id, group_id=g))
+	db.session.query(InvQueryPack).filter(InvQueryPack.id == pack_id).update({'updated_at': datetime.now()})
+	db.session.commit()
+	return jsonify(result='ok')
+
+
+# --------------------------------------------------------------------------- queries
+
+@osquery.route('/packs/<int:pack_id>/queries', methods=['POST'])
+@login_required
+def queryAdd(pack_id):
+	if not _admin():
+		return _forbidden()
+	if db.session.get(InvQueryPack, pack_id) is None:
+		return _bad('Pack not found.', 404)
+	body = request.get_json(silent=True) or {}
+	for f in ('name', 'sql'):
+		if f not in body:
+			return _bad('%s is required.' % f)
+	clean, err = _check_query(body)
+	if err:
+		return _bad(err)
+	if InvQuery.query.filter(InvQuery.pack_id == pack_id, InvQuery.name == clean['name']).first():
+		return _bad('A query with that name exists in the pack.', 409)
+	q = InvQuery(pack_id=pack_id, version=1, **clean)
+	db.session.add(q)
+	db.session.query(InvQueryPack).filter(InvQueryPack.id == pack_id).update({'updated_at': datetime.now()})
+	db.session.commit()
+	return jsonify(id=q.id, version=1), 201
+
+
+@osquery.route('/queries/<int:query_id>', methods=['PUT'])
+@login_required
+def queryEdit(query_id):
+	if not _admin():
+		return _forbidden()
+	q = db.session.get(InvQuery, query_id)
+	if q is None:
+		return _bad('Query not found.', 404)
+	body = request.get_json(silent=True) or {}
+	clean, err = _check_query({k: v for k, v in body.items() if k in EDIT_FIELDS})
+	if err:
+		return _bad(err)
+	if 'name' in clean and clean['name'] != q.name and \
+			InvQuery.query.filter(InvQuery.pack_id == q.pack_id, InvQuery.name == clean['name']).first():
+		return _bad('A query with that name exists in the pack.', 409)
+
+	bump = ('sql' in clean and clean['sql'] != q.sql) or \
+		('ignore_columns' in clean and clean['ignore_columns'] != sorted(q.ignore_columns or [])) or \
+		('mode' in clean and clean['mode'] != q.mode) or \
+		('name' in clean and clean['name'] != q.name)
+	for k, v in clean.items():
+		setattr(q, k, v)
+	if bump:
+		q.version += 1
+	db.session.query(InvQueryPack).filter(InvQueryPack.id == q.pack_id).update({'updated_at': datetime.now()})
+	db.session.commit()
+	return jsonify(result='ok', version=q.version)
+
+
+@osquery.route('/queries/<int:query_id>', methods=['DELETE'])
+@login_required
+def queryDelete(query_id):
+	if not _admin():
+		return _forbidden()
+	q = db.session.get(InvQuery, query_id)
+	if q is None:
+		return _bad('Query not found.', 404)
+	db.session.query(InvQueryPack).filter(InvQueryPack.id == q.pack_id).update({'updated_at': datetime.now()})
+	db.session.delete(q)
+	db.session.commit()
+	return jsonify(result='ok')   # the API worker purges the rows of a query no pack has any more
+
+
+# --------------------------------------------------------------------------- reports
+
+def _like(value):
+	return '%' + value.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
+
+
+@osquery.route('/apps', methods=['GET'])
+@login_required
+def appSearch():
+	bundle_id = (request.args.get('bundle_id') or '').strip()
+	name = (request.args.get('name') or '').strip()
+	if not bundle_id and not name:
+		return _bad('bundle_id or name is required.')
+	limit = min(max(request.args.get('limit', 1000, type=int), 1), 10000)
+	version = InvCurrent.data['bundle_short_version'].as_string()
+	app_name = InvCurrent.data['name'].as_string()
+	stmt = (select(MpClient.cuuid, MpClient.hostname, InvCurrent.bundle_id, app_name.label('name'),
+				   version.label('version'), InvCurrent.last_seen)
+			.join(MpClient, MpClient.cuuid == InvCurrent.client_id)
+			.where(InvCurrent.query_name == 'apps'))
+	if bundle_id:
+		stmt = stmt.where(InvCurrent.bundle_id == bundle_id)
+	if name:
+		stmt = stmt.where(app_name.like(_like(name), escape='\\'))
+	rows = db.session.execute(stmt.order_by(MpClient.hostname).limit(limit)).all()
+	return jsonify(data=[{'cuuid': r.cuuid, 'hostname': r.hostname, 'bundle_id': r.bundle_id, 'name': r.name,
+						  'version': r.version, 'last_seen': str(r.last_seen)} for r in rows])
+
+
+@osquery.route('/client/<string:cuuid>', methods=['GET'])
+@login_required
+def clientInventory(cuuid):
+	if len(cuuid) > 64:
+		return _bad('Invalid client id.')
+	out = {}
+	for r in InvCurrent.query.filter(InvCurrent.client_id == cuuid).order_by(InvCurrent.query_name, InvCurrent.first_seen).all():
+		out.setdefault(r.query_name, []).append({'data': r.data, 'first_seen': str(r.first_seen), 'last_seen': str(r.last_seen)})
+	state = {s.query_name: {'version': s.query_version, 'needs_resync': bool(s.needs_resync), 'updated_at': str(s.updated_at)}
+			 for s in InvState.query.filter(InvState.client_id == cuuid).all()}
+	caps = db.session.get(InvClientCaps, cuuid)
+	return jsonify(queries=out, state=state,
+				   capabilities=None if caps is None else {'osquery_version': caps.osquery_version, 'tables': len(caps.tables or []),
+														   'updated_at': str(caps.updated_at)})
+
+
+@osquery.route('/history', methods=['GET'])
+@login_required
+def history():
+	days = min(max(request.args.get('days', 30, type=int), 1), 3650)
+	limit = min(max(request.args.get('limit', 500, type=int), 1), 5000)
+	stmt = select(InvHistory).where(InvHistory.ts >= datetime.now() - timedelta(days=days))
+	for arg, col in (('client_id', InvHistory.client_id), ('query', InvHistory.query_name), ('action', InvHistory.action)):
+		v = request.args.get(arg)
+		if v:
+			stmt = stmt.where(col == v)
+	rows = db.session.execute(stmt.order_by(desc(InvHistory.ts), desc(InvHistory.id)).limit(limit)).scalars().all()
+	return jsonify(data=[{'id': r.id, 'client_id': r.client_id, 'query': r.query_name, 'action': r.action,
+						  'data': r.data, 'ts': str(r.ts)} for r in rows])

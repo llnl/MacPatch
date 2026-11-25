@@ -1,0 +1,163 @@
+"""Console osquery endpoints and migration 100019 on SQLite. Run: python -m pytest _tests/test_osquery.py"""
+import importlib.util
+import sys
+import types
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+from flask import Flask
+from sqlalchemy import select
+
+CONSOLE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(CONSOLE))
+from mpconsole.config import Config
+Config.LOCAL_AUTH_ALLOWED = True       # login_required reads this when the views are imported; machines differ
+from mpconsole.app import db
+from mpconsole import model as m
+
+
+@pytest.fixture
+def app():
+    app = Flask(__name__)
+    app.config.update(SQLALCHEMY_DATABASE_URI='sqlite://', SECRET_KEY='x', TESTING=True)
+    db.init_app(app)
+    from flask_login import LoginManager
+    LoginManager(app).user_loader(lambda uid: None)
+    from flask import Blueprint
+    main = Blueprint('main', 'main')                    # session_expired_response links to main.index
+    main.add_url_rule('/', 'index', lambda: 'home')
+    app.register_blueprint(main)
+    from mpconsole.osquery import osquery
+    app.register_blueprint(osquery, url_prefix='/osquery')
+    with app.app_context():
+        for t in (m.InvQueryPack, m.InvQuery, m.InvPackAssignment, m.InvClientCaps, m.InvState, m.InvCurrent,
+                  m.InvHistory, m.MpClientGroups, m.MpClient, m.AdmUsersInfo):
+            t.__table__.create(db.engine)
+        db.session.add(m.InvQueryPack(id=1, name='default', enabled=1))
+        db.session.add(m.MpClientGroups(rid=1, group_id='G1', group_name='One'))
+        db.session.add(m.AdmUsersInfo(rid=1, user_id='root', user_type=0, enabled=1, admin=1))
+        db.session.add(m.AdmUsersInfo(rid=2, user_id='plain', user_type=1, enabled=1, admin=0))
+        db.session.commit()
+        yield app
+
+
+def login(c, user):
+    with c.session_transaction() as s:
+        s['user'] = user
+        s['role'] = (1 if user == 'root' else 0, 0, 0, 0)
+
+
+@pytest.fixture
+def admin(app):
+    c = app.test_client(); login(c, 'root'); return c
+
+
+@pytest.fixture
+def plain(app):
+    c = app.test_client(); login(c, 'plain'); return c
+
+
+def mkquery(c, **kw):
+    body = {'name': 'apps', 'sql': 'SELECT name, bundle_identifier FROM apps;', 'interval': 3600, 'mode': 'diff'}
+    body.update(kw)
+    return c.post('/osquery/packs/1/queries', json=body)
+
+
+def test_requires_login(app):
+    assert app.test_client().get('/osquery/packs').status_code in (401, 302, 403)
+
+
+def test_non_admin_cannot_edit(plain):
+    assert mkquery(plain).status_code == 403
+    assert plain.post('/osquery/packs', json={'name': 'x'}).status_code == 403
+    assert plain.get('/osquery/packs').status_code == 200
+
+
+def test_query_crud_and_version_bump(admin):
+    r = mkquery(admin)
+    assert r.status_code == 201 and r.get_json()['version'] == 1
+    qid = r.get_json()['id']
+    assert admin.put('/osquery/queries/%d' % qid, json={'interval': 7200}).get_json()['version'] == 1
+    assert admin.put('/osquery/queries/%d' % qid, json={'sql': 'SELECT name FROM apps'}).get_json()['version'] == 2
+    q = admin.get('/osquery/packs').get_json()['data'][0]['queries'][0]
+    assert q['sql'] == 'SELECT name FROM apps' and q['interval'] == 7200
+    assert admin.put('/osquery/queries/%d' % qid, json={'ignore_columns': ['path']}).get_json()['version'] == 3
+    assert admin.delete('/osquery/queries/%d' % qid).status_code == 200
+    assert admin.get('/osquery/packs').get_json()['data'][0]['queries'] == []
+
+
+def test_same_sql_does_not_bump(admin):
+    qid = mkquery(admin).get_json()['id']
+    v = admin.put('/osquery/queries/%d' % qid, json={'sql': 'SELECT name, bundle_identifier FROM apps'}).get_json()['version']
+    assert v == 1
+
+
+@pytest.mark.parametrize('kw', [
+    {'sql': 'DROP TABLE apps'}, {'sql': 'SELECT * FROM process_events'}, {'sql': 'SELECT 1; SELECT 2'},
+    {'interval': 5}, {'interval': True}, {'mode': 'x'}, {'name': 'bad name'}, {'max_rows': 0},
+    {'ignore_columns': 'path'}])
+def test_query_validation(admin, kw):
+    assert mkquery(admin, **kw).status_code == 400
+
+
+def test_duplicate_query_name(admin):
+    assert mkquery(admin).status_code == 201
+    assert mkquery(admin).status_code == 409
+
+
+def test_pack_crud_and_groups(admin):
+    pid = admin.post('/osquery/packs', json={'name': 'sec'}).get_json()['id']
+    assert admin.post('/osquery/packs', json={'name': 'sec'}).status_code == 409
+    assert admin.put('/osquery/packs/%d/groups' % pid, json={'group_ids': ['G1']}).status_code == 200
+    assert admin.put('/osquery/packs/%d/groups' % pid, json={'group_ids': ['nope']}).status_code == 400
+    packs = {p['name']: p for p in admin.get('/osquery/packs').get_json()['data']}
+    assert packs['sec']['group_ids'] == ['G1']
+    assert admin.delete('/osquery/packs/1').status_code == 400          # default pack is protected
+    assert admin.put('/osquery/packs/1', json={'name': 'other'}).status_code == 400
+    assert admin.delete('/osquery/packs/%d' % pid).status_code == 200
+    assert db.session.execute(select(m.InvPackAssignment)).first() is None
+
+
+def seed_rows():
+    now = datetime.now()
+    for cid, host, ver in (('C1', 'mac1', '16.0'), ('C2', 'mac2', '15.0')):
+        db.session.add(m.MpClient(rid=len(cid) + int(cid[1]), cuuid=cid, hostname=host))
+        db.session.add(m.InvCurrent(client_id=cid, query_name='apps', row_hash=cid * 32, first_seen=now, last_seen=now,
+                                    data={'name': 'Mail', 'bundle_identifier': 'com.apple.mail', 'bundle_short_version': ver}))
+    db.session.add(m.InvHistory(client_id='C1', query_name='apps', action='added', data={'name': 'Mail'}, ts=now))
+    db.session.commit()
+
+
+def test_reports(plain):
+    seed_rows()
+    r = plain.get('/osquery/apps?name=mail').get_json()['data']
+    assert [(x['hostname'], x['version']) for x in r] == [('mac1', '16.0'), ('mac2', '15.0')]
+    assert len(plain.get('/osquery/apps?bundle_id=com.apple.mail').get_json()['data']) == 2
+    assert plain.get('/osquery/apps').status_code == 400
+    assert plain.get('/osquery/apps?name=%25').get_json()['data'] == []          # wildcard is escaped
+    inv = plain.get('/osquery/client/C1').get_json()
+    assert inv['queries']['apps'][0]['data']['bundle_short_version'] == '16.0'
+    h = plain.get('/osquery/history?client_id=C1&query=apps').get_json()['data']
+    assert len(h) == 1 and h[0]['action'] == 'added'
+
+
+def test_migration_runs_and_seeds():
+    """upgrade() of 100019 on an empty SQLite database, twice (second run is a no-op), then downgrade()."""
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    import sqlalchemy as sa
+    spec = importlib.util.spec_from_file_location('mig', CONSOLE / 'mpconsole/migrations/versions/100019_osquery_inventory.py')
+    mig = importlib.util.module_from_spec(spec); spec.loader.exec_module(mig)
+    eng = sa.create_engine('sqlite://')
+    with eng.begin() as conn:
+        ctx = MigrationContext.configure(conn)
+        mig.context = types.SimpleNamespace(is_offline_mode=lambda: False)   # alembic's env proxy needs a real run
+        with Operations.context(ctx):
+            mig.upgrade()
+            mig.upgrade()
+        assert [r[0] for r in conn.execute(sa.text('select name from inv_query order by name'))] == ['apps', 'os_version', 'system_info']
+        assert conn.execute(sa.text("select count(*) from inv_query_pack where name='default'")).scalar() == 1
+        with Operations.context(MigrationContext.configure(conn)):
+            mig.downgrade()
+        assert not sa.inspect(conn).has_table('inv_query')

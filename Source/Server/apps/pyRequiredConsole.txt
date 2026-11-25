@@ -25,6 +25,7 @@ pymysql==1.2.3
 python-dateutil==2.9.0.post0
 python-dotenv==1.2.4
 redis==8.1.0
+celery==5.7.0
 requests==2.34.2
 SQLAlchemy==2.1.6
 urllib3==2.8.0

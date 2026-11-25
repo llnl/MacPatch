@@ -50,6 +50,8 @@ def create_app(config_object=Config):
 
 	
 	register_extensions(app)
+	from mpapi.celery_app import init_celery
+	init_celery(app)
 	register_blueprints(app)
 
 	@app.before_request

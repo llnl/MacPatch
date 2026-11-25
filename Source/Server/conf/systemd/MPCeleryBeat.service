@@ -1,0 +1,23 @@
+[Unit]
+Description=MacPatch Celery Beat (osquery inventory schedule)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/MacPatch/Server/conf/scripts
+# /run/mpceleryd, owned by the service user; holds beat's schedule file
+RuntimeDirectory=mpceleryd
+
+# Install on the CONSOLE server only, and run ONE beat: two would queue every scheduled task twice.
+# It only publishes task names to Redis; the MPCeleryWorker services on the API servers run them.
+ExecStart=/opt/MacPatch/Server/apps/env/console/bin/python3 /opt/MacPatch/Server/conf/scripts/MPCeleryBeat.py \
+    --schedule /run/mpceleryd/celerybeat-schedule --pidfile=
+
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -119,11 +119,11 @@ macServices=[{'name': 'MPInventoryD', 'value': 'gov.llnl.mp.invd.plist'}, {'name
 			 {'name': 'MPRsyncServer', 'value': 'gov.llnl.mp.rsync.plist'},{'name': 'MPSyncContent', 'value': 'gov.llnl.mp.sync.plist'},
 			 {'name': 'MPPatchLoader', 'value': 'gov.llnl.mp.sus.sync.plist'}]
 
-lnxServices=["MPInventoryD","MPAPI","MPConsole","MPNginx","MPRsyncServer"]
+lnxServices=["MPInventoryD","MPAPI","MPCeleryWorker","MPCeleryBeat","MPConsole","MPNginx","MPRsyncServer"]
 lnxCronSrvs=["MPPatchLoader","MPSyncContent"]
 # For Argparse
 mac_svc = ("MPApi", "MPConsole", "MPInventoryD", "MPNginx", "MPRsyncServer", "MPSyncContent", "MPPatchLoader", "All")
-lnx_svc = ("MPApi", "MPConsole", "MPInventoryD", "MPNginx", "MPRsyncServer", "All")
+lnx_svc = ("MPApi", "MPCeleryWorker", "MPCeleryBeat", "MPConsole", "MPInventoryD", "MPNginx", "MPRsyncServer", "All")
 
 # ----------------------------------------------------------------------------
 # Read and write new flask config data from dot file
@@ -477,6 +477,8 @@ def setupServices():
 			srvsList.append('MPNginx')
 			linkStartupScripts('MPAPI')
 			srvsList.append('MPAPI')
+			linkStartupScripts('MPCeleryWorker')
+			srvsList.append('MPCeleryWorker')
 	else:
 		jData['settings']['services']['mpwsl'] = False
 		jData['settings']['services']['mpapi'] = False
@@ -504,6 +506,8 @@ def setupServices():
 			srvsList.append('MPNginx')
 			linkStartupScripts('MPConsole')
 			srvsList.append('MPConsole')
+			linkStartupScripts('MPCeleryBeat')   # the one Celery beat for the API workers, see MPCeleryBeat.service
+			srvsList.append('MPCeleryBeat')
 
 	else:
 
