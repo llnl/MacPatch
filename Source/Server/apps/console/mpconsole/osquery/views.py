@@ -1,6 +1,8 @@
 """
 osquery inventory in the console (JSON endpoints, the pages are templates on top of these).
 
+Pages: /osquery/queries and /osquery/query-packs (sidebar section Inventory)
+
 Query editor (admin right or local admin)
     GET    /osquery/packs                       packs with their queries and assigned groups
     POST   /osquery/packs                       {name, enabled}
@@ -19,7 +21,7 @@ Reports (any signed in user)
 import re
 from datetime import datetime, timedelta
 
-from flask import jsonify, request
+from flask import jsonify, render_template, request
 from sqlalchemy import desc, select
 
 from . import osquery
@@ -92,6 +94,23 @@ def _check_query(body, current=None):
 			return None, 'enabled must be true or false.'
 		out['enabled'] = 1 if body['enabled'] else 0
 	return out, None
+
+
+# --------------------------------------------------------------------------- pages
+
+@osquery.route('/', methods=['GET'])
+@osquery.route('/queries', methods=['GET'])
+@login_required
+def queriesPage():
+	return render_template('osquery/queries.html', title='Inventory Queries', can_edit=_admin())
+
+
+@osquery.route('/query-packs', methods=['GET'])
+@login_required
+def packsPage():
+	groups = [{'id': g.group_id, 'name': g.group_name}
+			  for g in MpClientGroups.query.order_by(MpClientGroups.group_name).all()]
+	return render_template('osquery/packs.html', title='Inventory Query Packs', can_edit=_admin(), groups=groups)
 
 
 # --------------------------------------------------------------------------- packs

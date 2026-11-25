@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from flask import Flask
+from flask import Blueprint, Flask
 from sqlalchemy import select
 
 CONSOLE = Path(__file__).resolve().parents[1]
@@ -19,7 +19,8 @@ from mpconsole import model as m
 
 @pytest.fixture
 def app():
-    app = Flask(__name__)
+    app = Flask(__name__, template_folder=str(CONSOLE / 'mpconsole/templates'),
+                static_folder=str(CONSOLE / 'mpconsole/static'))
     app.config.update(SQLALCHEMY_DATABASE_URI='sqlite://', SECRET_KEY='x', TESTING=True)
     db.init_app(app)
     from flask_login import LoginManager
@@ -28,8 +29,22 @@ def app():
     main = Blueprint('main', 'main')                    # session_expired_response links to main.index
     main.add_url_rule('/', 'index', lambda: 'home')
     app.register_blueprint(main)
+    # base.html links to every section of the console; give each endpoint it names a stand-in route
+    import re
+    names = set(re.findall(r"url_for\('([a-z_]+\.[A-Za-z_]+)'", (CONSOLE / 'mpconsole/templates/base.html').read_text()))
+    by_bp = {}
+    for n in names:
+        bp, ep = n.split('.')
+        if bp not in ('osquery', 'main'):
+            by_bp.setdefault(bp, []).append(ep)
+    for bp, eps in by_bp.items():
+        b = Blueprint(bp, bp)
+        for ep in eps:
+            b.add_url_rule('/_%s/%s' % (bp, ep), ep, lambda: '')
+        app.register_blueprint(b)
     from mpconsole.osquery import osquery
     app.register_blueprint(osquery, url_prefix='/osquery')
+    app.jinja_env.globals['csrf_token'] = lambda: 'test-token'     # Flask-WTF provides it in the real app
     with app.app_context():
         for t in (m.InvQueryPack, m.InvQuery, m.InvPackAssignment, m.InvClientCaps, m.InvState, m.InvCurrent,
                   m.InvHistory, m.MpClientGroups, m.MpClient, m.AdmUsersInfo):
@@ -161,3 +176,18 @@ def test_migration_runs_and_seeds():
         with Operations.context(MigrationContext.configure(conn)):
             mig.downgrade()
         assert not sa.inspect(conn).has_table('inv_query')
+
+
+def test_pages_render_and_nav_entry(admin, plain):
+    for client, can_edit in ((admin, True), (plain, False)):
+        for path in ('/osquery/queries', '/osquery/query-packs', '/osquery/'):
+            r = client.get(path)
+            assert r.status_code == 200, path
+        html = client.get('/osquery/query-packs').get_data(as_text=True)
+        assert ('id="addButton"' in html) is can_edit
+        assert 'var canEdit = %s;' % ('true' if can_edit else 'false') in html
+
+
+def test_groups_for_assignment_page_come_from_the_database(admin):
+    html = admin.get('/osquery/query-packs').get_data(as_text=True)
+    assert '"id": "G1"' in html and '"name": "One"' in html

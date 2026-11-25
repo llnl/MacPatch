@@ -1,0 +1,213 @@
+{% extends "base.html" %}
+
+{% block styles %}
+	{{ super() }}
+	<link href="{{ url_for('static', filename='yarn_components/bootstrap-table/dist/bootstrap-table.css') }}" rel="stylesheet">
+{% endblock %}
+
+{% block pageHeader %}
+	{{ title }}
+{% endblock %}
+
+{% block bodyPanel %}
+	<p class="text-muted small">
+		Each query runs on the client's embedded osquery. Only a single <code>SELECT</code> is allowed, and event tables
+		(<code>*_events</code>) are not available. Changing the SQL, ignored columns or mode raises the query's version,
+		which makes every client send a full result again.
+	</p>
+	<div id="toolbar" class="d-flex align-items-center gap-2">
+		{% if can_edit %}
+		<button id="addButton" type="button" class="btn btn-default" title="Add Query"><i class="fa fa-plus"></i></button>
+		{% endif %}
+		<select id="packFilter" class="form-select form-select-sm" style="width:auto" title="Show one pack">
+			<option value="">All packs</option>
+		</select>
+	</div>
+	<table id="table" class="table table-bordered table-sm table-striped" data-toolbar="#toolbar"></table>
+
+	<div class="modal fade" id="queryModal" tabindex="-1" aria-hidden="true">
+		<div class="modal-dialog modal-lg">
+			<div class="modal-content">
+				<div class="modal-header">
+					<h5 class="modal-title" id="queryModalTitle">Query</h5>
+					<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+				</div>
+				<div class="modal-body">
+					<div class="row">
+						<div class="col-md-6 mb-3">
+							<label for="qPack" class="form-label">Pack</label>
+							<select id="qPack" class="form-select"></select>
+						</div>
+						<div class="col-md-6 mb-3">
+							<label for="qName" class="form-label">Name</label>
+							<input type="text" class="form-control" id="qName" maxlength="64" autocomplete="off">
+						</div>
+					</div>
+					<div class="mb-3">
+						<label for="qSql" class="form-label">SQL</label>
+						<textarea class="form-control font-monospace" id="qSql" rows="6" spellcheck="false"
+						          placeholder="SELECT name, bundle_identifier, bundle_short_version, path FROM apps;"></textarea>
+					</div>
+					<div class="row">
+						<div class="col-md-4 mb-3">
+							<label for="qInterval" class="form-label">Interval (seconds)</label>
+							<input type="number" class="form-control" id="qInterval" min="60" value="86400">
+						</div>
+						<div class="col-md-4 mb-3">
+							<label for="qMode" class="form-label" title="snapshot sends every row each run; diff sends only the rows that were added or removed">Mode</label>
+							<select id="qMode" class="form-select">
+								<option value="snapshot">snapshot</option>
+								<option value="diff">diff</option>
+							</select>
+						</div>
+						<div class="col-md-4 mb-3">
+							<label for="qMaxRows" class="form-label">Max rows</label>
+							<input type="number" class="form-control" id="qMaxRows" min="1" value="5000">
+						</div>
+					</div>
+					<div class="mb-3">
+						<label for="qIgnore" class="form-label">Ignore columns <span class="text-muted">(comma separated)</span></label>
+						<input type="text" class="form-control" id="qIgnore" autocomplete="off" placeholder="uptime, pid">
+						<div class="form-text">Columns that change on their own are left out of the row hash, so they do not look like changes.</div>
+					</div>
+					<div class="form-check">
+						<input class="form-check-input" type="checkbox" id="qEnabled" checked>
+						<label class="form-check-label" for="qEnabled">Enabled</label>
+					</div>
+					<div class="text-danger small mt-2" id="queryError"></div>
+				</div>
+				<div class="modal-footer">
+					<button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+					<button type="button" class="btn btn-primary" id="querySave">Save</button>
+				</div>
+			</div>
+		</div>
+	</div>
+{% endblock %}
+
+{% block javascript %}
+	{{ super() }}
+	<script src="{{ url_for('static', filename='static_components/macpatch/mp.js') }}"></script>
+	<script src="{{ url_for('static', filename='yarn_components/bootstrap-table/dist/bootstrap-table.min.js') }}"></script>
+	<script>
+	(function () {
+		var canEdit = {{ can_edit | tojson }};
+		var packs = [];
+		var queries = [];          // flat, each with pack_name
+		var editing = null;
+
+		function $(id) { return document.getElementById(id); }
+		function modal(id) { return bootstrap.Modal.getOrCreateInstance($(id)); }
+		function shortSql(sql) { return sql.length > 90 ? sql.slice(0, 90) + '…' : sql; }
+
+		var table = MPTable.create('#table', {
+			idField: 'id',
+			pageSize: 20,
+			showColumns: false,
+			columns: [
+				{ field: 'id', title: 'ID', visible: false },
+				{ field: 'pack_name', title: 'Pack', sortable: true },
+				{ field: 'name', title: 'Name', sortable: true },
+				{ field: 'sql_short', title: 'SQL' },
+				{ field: 'interval', title: 'Interval (s)', sortable: true },
+				{ field: 'mode', title: 'Mode', sortable: true },
+				{ field: 'version', title: 'Version', sortable: true },
+				{ field: 'enabled_text', title: 'Enabled', sortable: true }
+			],
+			data: [],
+			actionsWidth: 100,
+			actions: [
+				{ name: 'edit', icon: canEdit ? 'fa-pencil' : 'fa-search', title: canEdit ? 'Edit query' : 'View query',
+				  onClick: function (row) { openQuery(row); } },
+				{ name: 'remove', icon: 'fa-trash-o', title: 'Delete query',
+				  show: function () { return canEdit; },
+				  onClick: function (row) {
+					if (!confirm('Delete the query "' + row.name + '" from the pack "' + row.pack_name + '"?')) return;
+					MPHttp.request('/osquery/queries/' + row.id, { method: 'DELETE' })
+						.then(load)
+						.catch(function (err) { alert(MPHttp.errorMessage(err)); });
+				  } }
+			]
+		});
+
+		function render() {
+			var pack = $('packFilter').value;
+			table.load(queries.filter(function (q) { return !pack || String(q.pack_id) === pack; }));
+		}
+
+		function load() {
+			return MPHttp.getJSON('/osquery/packs').then(function (r) {
+				packs = r.data;
+				queries = [];
+				packs.forEach(function (p) {
+					p.queries.forEach(function (q) {
+						q.pack_name = p.name; q.sql_short = shortSql(q.sql); q.enabled_text = q.enabled ? 'Yes' : 'No';
+						queries.push(q);
+					});
+				});
+				var keep = $('packFilter').value;
+				fill($('packFilter'), true, keep);
+				render();
+			}).catch(function (err) { alert(MPHttp.errorMessage(err)); });
+		}
+
+		function fill(select, withAll, selected) {
+			select.textContent = '';
+			if (withAll) { var o = document.createElement('option'); o.value = ''; o.textContent = 'All packs'; select.appendChild(o); }
+			packs.forEach(function (p) {
+				var o = document.createElement('option');
+				o.value = p.id; o.textContent = p.name; select.appendChild(o);
+			});
+			select.value = selected || '';
+		}
+
+		$('packFilter').addEventListener('change', render);
+
+		function openQuery(row) {
+			editing = row || null;
+			var q = row || { pack_id: $('packFilter').value || (packs[0] && packs[0].id), name: '', sql: '', interval: 86400,
+			                 mode: 'snapshot', max_rows: 5000, ignore_columns: [], enabled: true };
+			$('queryModalTitle').textContent = row ? (canEdit ? 'Edit Query' : 'Query') + ' - ' + row.name + ' (version ' + row.version + ')' : 'Add Query';
+			fill($('qPack'), false, String(q.pack_id));
+			$('qPack').disabled = !!row;                 // a query stays in its pack
+			$('qName').value = q.name;
+			$('qSql').value = q.sql;
+			$('qInterval').value = q.interval;
+			$('qMode').value = q.mode;
+			$('qMaxRows').value = q.max_rows;
+			$('qIgnore').value = (q.ignore_columns || []).join(', ');
+			$('qEnabled').checked = !!q.enabled;
+			$('queryError').textContent = '';
+			['qName', 'qSql', 'qInterval', 'qMode', 'qMaxRows', 'qIgnore', 'qEnabled'].forEach(function (id) { $(id).disabled = !canEdit; });
+			$('querySave').style.display = canEdit ? '' : 'none';
+			modal('queryModal').show();
+		}
+
+		$('addButton') && $('addButton').addEventListener('click', function () {
+			if (!packs.length) { alert('Add a query pack first.'); return; }
+			openQuery(null);
+		});
+
+		$('querySave').addEventListener('click', function () {
+			var body = {
+				name: $('qName').value.trim(),
+				sql: $('qSql').value,
+				interval: parseInt($('qInterval').value, 10),
+				mode: $('qMode').value,
+				max_rows: parseInt($('qMaxRows').value, 10),
+				ignore_columns: $('qIgnore').value.split(',').map(function (s) { return s.trim(); }).filter(Boolean),
+				enabled: $('qEnabled').checked
+			};
+			var req = editing
+				? MPHttp.sendJSONAs('PUT', '/osquery/queries/' + editing.id, body)
+				: MPHttp.sendJSON('/osquery/packs/' + $('qPack').value + '/queries', body);
+			req.then(function () { modal('queryModal').hide(); return load(); })
+			   .catch(function (err) { $('queryError').textContent = MPHttp.errorMessage(err); });
+		});
+
+		// /osquery/queries?pack=<id> comes from the packs page
+		var wanted = new URLSearchParams(window.location.search).get('pack');
+		load().then(function () { if (wanted) { $('packFilter').value = wanted; render(); } });
+	}());
+	</script>
+{% endblock %}

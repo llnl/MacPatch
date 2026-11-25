@@ -139,6 +139,17 @@
 					</div>
 				</div>
 			</li>
+			<li class="nav-item" id="inventory">
+				<a class="nav-link collapsed" href="#" data-bs-toggle="collapse" data-bs-target="#menu-inventory" aria-expanded="false" aria-controls="menu-inventory">
+					<i class="fa fa-database fa-fw"></i> <span>Inventory</span>
+				</a>
+				<div id="menu-inventory" class="collapse" data-bs-parent="#accordionSidebar">
+					<div class="collapse-inner">
+						<a class="collapse-item" href="{{ url_for('osquery.packsPage') }}"><i class="fa fa-cubes fa-fw"></i> Query Packs</a>
+						<a class="collapse-item" href="{{ url_for('osquery.queriesPage') }}"><i class="fa fa-terminal fa-fw"></i> Queries</a>
+					</div>
+				</div>
+			</li>
 			<li class="nav-item" id="reports">
 				<a class="nav-link collapsed" href="#" data-bs-toggle="collapse" data-bs-target="#menu-reports" aria-expanded="false" aria-controls="menu-reports">
 					<i class="fa fa-list fa-fw"></i> <span>Reports</span>

@@ -1,0 +1,186 @@
+{% extends "base.html" %}
+
+{% block styles %}
+	{{ super() }}
+	<link href="{{ url_for('static', filename='yarn_components/bootstrap-table/dist/bootstrap-table.css') }}" rel="stylesheet">
+{% endblock %}
+
+{% block pageHeader %}
+	{{ title }}
+{% endblock %}
+
+{% block bodyPanel %}
+	<p class="text-muted small">
+		A query pack is a named set of queries. The <b>default</b> pack goes to every client; any other pack goes to the
+		client groups it is assigned to (a query there replaces a default one with the same name).
+	</p>
+	<div id="toolbar">
+		{% if can_edit %}
+		<button id="addButton" type="button" class="btn btn-default" title="Add Query Pack"><i class="fa fa-plus"></i></button>
+		{% endif %}
+	</div>
+	<table id="table" class="table table-bordered table-sm table-striped" data-toolbar="#toolbar"></table>
+
+	<!-- add / rename pack -->
+	<div class="modal fade" id="packModal" tabindex="-1" aria-hidden="true">
+		<div class="modal-dialog">
+			<div class="modal-content">
+				<div class="modal-header">
+					<h5 class="modal-title" id="packModalTitle">Query Pack</h5>
+					<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+				</div>
+				<div class="modal-body">
+					<div class="mb-3">
+						<label for="packName" class="form-label">Name</label>
+						<input type="text" class="form-control" id="packName" maxlength="64" autocomplete="off">
+						<div class="form-text">Letters, digits, _ . and - only.</div>
+					</div>
+					<div class="form-check">
+						<input class="form-check-input" type="checkbox" id="packEnabled" checked>
+						<label class="form-check-label" for="packEnabled">Enabled</label>
+					</div>
+					<div class="text-danger small mt-2" id="packError"></div>
+				</div>
+				<div class="modal-footer">
+					<button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+					<button type="button" class="btn btn-primary" id="packSave">Save</button>
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<!-- assign pack to client groups -->
+	<div class="modal fade" id="groupsModal" tabindex="-1" aria-hidden="true">
+		<div class="modal-dialog">
+			<div class="modal-content">
+				<div class="modal-header">
+					<h5 class="modal-title" id="groupsModalTitle">Client Groups</h5>
+					<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+				</div>
+				<div class="modal-body">
+					<p class="small text-muted">Clients in the checked groups get this pack.</p>
+					<div id="groupsList" style="max-height: 50vh; overflow: auto;"></div>
+					<div class="text-danger small mt-2" id="groupsError"></div>
+				</div>
+				<div class="modal-footer">
+					<button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+					<button type="button" class="btn btn-primary" id="groupsSave">Save</button>
+				</div>
+			</div>
+		</div>
+	</div>
+{% endblock %}
+
+{% block javascript %}
+	{{ super() }}
+	<script src="{{ url_for('static', filename='static_components/macpatch/mp.js') }}"></script>
+	<script src="{{ url_for('static', filename='yarn_components/bootstrap-table/dist/bootstrap-table.min.js') }}"></script>
+	<script>
+	(function () {
+		var canEdit = {{ can_edit | tojson }};
+		var allGroups = {{ groups | tojson }};
+		var packs = [];
+		var editing = null;       // pack being edited, null when adding
+		var groupsFor = null;
+
+		function $(id) { return document.getElementById(id); }
+		function modal(id) { return bootstrap.Modal.getOrCreateInstance($(id)); }
+		function rowFor(p) {
+			return { id: p.id, name: p.name, enabled: p.enabled ? 'Yes' : 'No', is_default: p.name === 'default',
+			         queries: p.queries.length, groups: p.name === 'default' ? 'All clients' : p.group_ids.length,
+			         group_ids: p.group_ids, updated_at: p.updated_at };
+		}
+
+		var table = MPTable.create('#table', {
+			idField: 'id',
+			pageSize: 20,
+			showColumns: false,
+			columns: [
+				{ field: 'id', title: 'ID', visible: false },
+				{ field: 'name', title: 'Name', sortable: true },
+				{ field: 'enabled', title: 'Enabled', sortable: true },
+				{ field: 'queries', title: 'Queries', sortable: true },
+				{ field: 'groups', title: 'Client Groups', sortable: true },
+				{ field: 'updated_at', title: 'Modified', sortable: true }
+			],
+			data: [],
+			actionsWidth: 150,
+			actions: [
+				{ name: 'queries', icon: 'fa-terminal', title: 'Queries in this pack',
+				  onClick: function (row) { window.location.href = '/osquery/queries?pack=' + encodeURIComponent(row.id); } },
+				{ name: 'groups', icon: 'fa-object-group', title: 'Assign to client groups',
+				  show: function (row) { return canEdit && !row.is_default; },
+				  onClick: function (row) { openGroups(row); } },
+				{ name: 'edit', icon: 'fa-pencil', title: 'Edit pack',
+				  show: function () { return canEdit; },
+				  onClick: function (row) { openPack(row); } },
+				{ name: 'remove', icon: 'fa-trash-o', title: 'Delete pack',
+				  show: function (row) { return canEdit && !row.is_default; },
+				  onClick: function (row) {
+					if (!confirm('Delete the query pack "' + row.name + '" and its ' + row.queries + ' queries?')) return;
+					MPHttp.request('/osquery/packs/' + row.id, { method: 'DELETE' })
+						.then(load)
+						.catch(function (err) { alert(MPHttp.errorMessage(err)); });
+				  } }
+			]
+		});
+
+		function load() {
+			return MPHttp.getJSON('/osquery/packs').then(function (r) {
+				packs = r.data;
+				table.load(packs.map(rowFor));
+			}).catch(function (err) { alert(MPHttp.errorMessage(err)); });
+		}
+
+		function openPack(row) {
+			editing = row || null;
+			$('packModalTitle').textContent = row ? 'Edit Query Pack' : 'Add Query Pack';
+			$('packName').value = row ? row.name : '';
+			$('packName').disabled = !!(row && row.is_default);
+			$('packEnabled').checked = row ? row.enabled === 'Yes' : true;
+			$('packError').textContent = '';
+			modal('packModal').show();
+		}
+
+		$('addButton') && $('addButton').addEventListener('click', function () { openPack(null); });
+
+		$('packSave').addEventListener('click', function () {
+			var body = { name: $('packName').value.trim(), enabled: $('packEnabled').checked };
+			var req = editing
+				? MPHttp.sendJSONAs('PUT', '/osquery/packs/' + editing.id, body)
+				: MPHttp.sendJSON('/osquery/packs', body);
+			req.then(function () { modal('packModal').hide(); return load(); })
+			   .catch(function (err) { $('packError').textContent = MPHttp.errorMessage(err); });
+		});
+
+		function openGroups(row) {
+			groupsFor = row;
+			$('groupsModalTitle').textContent = 'Client Groups for "' + row.name + '"';
+			$('groupsError').textContent = '';
+			var box = $('groupsList');
+			box.textContent = '';
+			if (!allGroups.length) { box.textContent = 'There are no client groups.'; }
+			allGroups.forEach(function (g) {
+				var div = document.createElement('div');
+				div.className = 'form-check';
+				var cb = document.createElement('input');
+				cb.type = 'checkbox'; cb.className = 'form-check-input'; cb.value = g.id;
+				cb.id = 'grp_' + g.id; cb.checked = row.group_ids.indexOf(g.id) >= 0;
+				var lb = document.createElement('label');
+				lb.className = 'form-check-label'; lb.htmlFor = cb.id; lb.textContent = g.name;
+				div.appendChild(cb); div.appendChild(lb); box.appendChild(div);
+			});
+			modal('groupsModal').show();
+		}
+
+		$('groupsSave').addEventListener('click', function () {
+			var ids = Array.prototype.map.call($('groupsList').querySelectorAll('input:checked'), function (c) { return c.value; });
+			MPHttp.sendJSONAs('PUT', '/osquery/packs/' + groupsFor.id + '/groups', { group_ids: ids })
+				.then(function () { modal('groupsModal').hide(); return load(); })
+				.catch(function (err) { $('groupsError').textContent = MPHttp.errorMessage(err); });
+		});
+
+		load();
+	}());
+	</script>
+{% endblock %}
