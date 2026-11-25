@@ -11,7 +11,8 @@
 
 {% block bodyPanel %}
 	<p class="text-muted small">
-		Each query runs on the client's embedded osquery. Only a single <code>SELECT</code> is allowed, and event tables
+		Queries are a shared library; the <a href="{{ url_for('osquery.packsPage') }}">Query Packs</a> page chooses which queries each pack holds
+		and which client groups get it. Each query runs on the client's embedded osquery. Only a single <code>SELECT</code> is allowed, and event tables
 		(<code>*_events</code>) are not available. Changing the SQL, ignored columns or mode raises the query's version,
 		which makes every client send a full result again.
 	</p>
@@ -19,8 +20,9 @@
 		{% if can_edit %}
 		<button id="addButton" type="button" class="btn btn-default" title="Add Query"><i class="fa fa-plus"></i></button>
 		{% endif %}
-		<select id="packFilter" class="form-select form-select-sm" style="width:auto" title="Show one pack">
-			<option value="">All packs</option>
+		<select id="packFilter" class="form-select form-select-sm" style="width:auto" title="Show the queries of one pack">
+			<option value="">All queries</option>
+			<option value="none">In no pack</option>
 		</select>
 	</div>
 	<table id="table" class="table table-bordered table-sm table-striped" data-toolbar="#toolbar"></table>
@@ -34,7 +36,7 @@
 	(function () {
 		var canEdit = {{ can_edit | tojson }};
 		var packs = [];
-		var queries = [];          // flat, each with pack_name
+		var queries = [];          // the library, each with the packs that hold it
 
 		function $(id) { return document.getElementById(id); }
 		function shortSql(sql) { return sql.length > 90 ? sql.slice(0, 90) + '…' : sql; }
@@ -45,12 +47,12 @@
 			showColumns: false,
 			columns: [
 				{ field: 'id', title: 'ID', visible: false },
-				{ field: 'pack_name', title: 'Pack', sortable: true },
 				{ field: 'name', title: 'Name', sortable: true },
 				{ field: 'sql_short', title: 'SQL' },
 				{ field: 'interval', title: 'Interval (s)', sortable: true },
 				{ field: 'mode', title: 'Mode', sortable: true },
 				{ field: 'version', title: 'Version', sortable: true },
+				{ field: 'in_packs', title: 'In Packs', sortable: true },
 				{ field: 'enabled_text', title: 'Enabled', sortable: true }
 			],
 			data: [],
@@ -61,7 +63,7 @@
 				{ name: 'remove', icon: 'fa-trash-o', title: 'Delete query',
 				  show: function () { return canEdit; },
 				  onClick: function (row) {
-					if (!confirm('Delete the query "' + row.name + '" from the pack "' + row.pack_name + '"?')) return;
+					if (!confirm('Delete the query "' + row.name + '"' + (row.in_packs ? ' (it is in: ' + row.in_packs + ')' : '') + '?')) return;
 					MPHttp.request('/osquery/queries/' + row.id, { method: 'DELETE' })
 						.then(load)
 						.catch(function (err) { alert(MPHttp.errorMessage(err)); });
@@ -70,46 +72,44 @@
 		});
 
 		function render() {
-			var pack = $('packFilter').value;
-			table.load(queries.filter(function (q) { return !pack || String(q.pack_id) === pack; }));
+			var f = $('packFilter').value;
+			table.load(queries.filter(function (q) {
+				if (!f) return true;
+				if (f === 'none') return q.pack_names.length === 0;
+				return q.pack_ids.indexOf(Number(f)) >= 0;
+			}));
 		}
 
 		function load() {
 			return MPHttp.getJSON('/osquery/packs').then(function (r) {
 				packs = r.data;
-				queries = [];
-				packs.forEach(function (p) {
-					p.queries.forEach(function (q) {
-						q.pack_name = p.name; q.sql_short = shortSql(q.sql); q.enabled_text = q.enabled ? 'Yes' : 'No';
-						queries.push(q);
-					});
+				queries = r.queries.map(function (q) {
+					var mine = packs.filter(function (p) { return p.query_ids.indexOf(q.id) >= 0; });
+					q.pack_ids = mine.map(function (p) { return p.id; });
+					q.pack_names = mine.map(function (p) { return p.name; });
+					q.in_packs = q.pack_names.join(', ');
+					q.sql_short = shortSql(q.sql); q.enabled_text = q.enabled ? 'Yes' : 'No';
+					return q;
 				});
-				var keep = $('packFilter').value;
-				fill($('packFilter'), true, keep);
+				fillFilter($('packFilter').value);
 				render();
 			}).catch(function (err) { alert(MPHttp.errorMessage(err)); });
 		}
 
-		function fill(select, withAll, selected) {
-			select.textContent = '';
-			if (withAll) { var o = document.createElement('option'); o.value = ''; o.textContent = 'All packs'; select.appendChild(o); }
+		function fillFilter(selected) {
+			var select = $('packFilter');
+			while (select.options.length > 2) select.remove(2);
 			packs.forEach(function (p) {
 				var o = document.createElement('option');
-				o.value = p.id; o.textContent = p.name; select.appendChild(o);
+				o.value = p.id; o.textContent = 'Pack: ' + p.name; select.appendChild(o);
 			});
 			select.value = selected || '';
 		}
 
 		$('packFilter').addEventListener('change', render);
 
-		function newUrl() {
-			var pack = $('packFilter').value;
-			return '/osquery/queries/new' + (pack ? '?pack=' + encodeURIComponent(pack) : '');
-		}
-
 		$('addButton') && $('addButton').addEventListener('click', function () {
-			if (!packs.length) { alert('Add a query pack first.'); return; }
-			window.location.href = newUrl();
+			window.location.href = '/osquery/queries/new';
 		});
 
 		// /osquery/queries?pack=<id> comes from the packs page

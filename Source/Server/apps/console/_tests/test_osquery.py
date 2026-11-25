@@ -46,7 +46,7 @@ def app():
     app.register_blueprint(osquery, url_prefix='/osquery')
     app.jinja_env.globals['csrf_token'] = lambda: 'test-token'     # Flask-WTF provides it in the real app
     with app.app_context():
-        for t in (m.InvQueryPack, m.InvQuery, m.InvPackAssignment, m.InvClientCaps, m.InvState, m.InvCurrent,
+        for t in (m.InvQueryPack, m.InvQuery, m.InvPackQuery, m.InvPackAssignment, m.InvClientCaps, m.InvState, m.InvCurrent,
                   m.InvHistory, m.MpClientGroups, m.MpClient, m.AdmUsersInfo):
             t.__table__.create(db.engine)
         db.session.add(m.InvQueryPack(id=1, name='default', enabled=1))
@@ -76,7 +76,7 @@ def plain(app):
 def mkquery(c, **kw):
     body = {'name': 'apps', 'sql': 'SELECT name, bundle_identifier FROM apps;', 'interval': 3600, 'mode': 'diff'}
     body.update(kw)
-    return c.post('/osquery/packs/1/queries', json=body)
+    return c.post('/osquery/queries', json=body)
 
 
 def test_requires_login(app):
@@ -95,11 +95,11 @@ def test_query_crud_and_version_bump(admin):
     qid = r.get_json()['id']
     assert admin.put('/osquery/queries/%d' % qid, json={'interval': 7200}).get_json()['version'] == 1
     assert admin.put('/osquery/queries/%d' % qid, json={'sql': 'SELECT name FROM apps'}).get_json()['version'] == 2
-    q = admin.get('/osquery/packs').get_json()['data'][0]['queries'][0]
+    q = admin.get('/osquery/packs').get_json()['queries'][0]
     assert q['sql'] == 'SELECT name FROM apps' and q['interval'] == 7200
     assert admin.put('/osquery/queries/%d' % qid, json={'ignore_columns': ['path']}).get_json()['version'] == 3
     assert admin.delete('/osquery/queries/%d' % qid).status_code == 200
-    assert admin.get('/osquery/packs').get_json()['data'][0]['queries'] == []
+    assert admin.get('/osquery/packs').get_json()['queries'] == []
 
 
 def test_same_sql_does_not_bump(admin):
@@ -118,7 +118,43 @@ def test_query_validation(admin, kw):
 
 def test_duplicate_query_name(admin):
     assert mkquery(admin).status_code == 201
-    assert mkquery(admin).status_code == 409
+    assert mkquery(admin).status_code == 409                     # names are unique across the whole library
+    other = mkquery(admin, name='other').get_json()['id']
+    assert admin.put('/osquery/queries/%d' % other, json={'name': 'apps'}).status_code == 409
+
+
+def test_pack_holds_library_queries(admin, plain):
+    a = mkquery(admin).get_json()['id']
+    b = mkquery(admin, name='os_version', sql='SELECT name FROM os_version').get_json()['id']
+    pid = admin.post('/osquery/packs', json={'name': 'sec'}).get_json()['id']
+    assert plain.put('/osquery/packs/%d/queries' % pid, json={'query_ids': [a]}).status_code == 403
+    assert admin.put('/osquery/packs/%d/queries' % pid, json={'query_ids': [a, b, a]}).status_code == 200
+    assert admin.put('/osquery/packs/1/queries', json={'query_ids': [a]}).status_code == 200      # one query, two packs
+    got = admin.get('/osquery/packs').get_json()
+    packs = {p['name']: p for p in got['data']}
+    assert packs['sec']['query_ids'] == sorted([a, b]) and packs['default']['query_ids'] == [a]
+    assert sorted(q['name'] for q in got['queries']) == ['apps', 'os_version']
+    # bad input
+    assert admin.put('/osquery/packs/%d/queries' % pid, json={'query_ids': [9999]}).status_code == 400
+    assert admin.put('/osquery/packs/%d/queries' % pid, json={'query_ids': ['x']}).status_code == 400
+    assert admin.put('/osquery/packs/%d/queries' % pid, json={'query_ids': True}).status_code == 400
+    assert admin.put('/osquery/packs/9999/queries', json={'query_ids': []}).status_code == 404
+    # deleting a pack keeps the queries; deleting a query removes it from every pack
+    assert admin.delete('/osquery/packs/%d' % pid).status_code == 200
+    assert {q['name'] for q in admin.get('/osquery/packs').get_json()['queries']} == {'apps', 'os_version'}
+    assert admin.delete('/osquery/queries/%d' % a).status_code == 200
+    assert admin.get('/osquery/packs').get_json()['data'][0]['query_ids'] == []
+    assert db.session.execute(select(m.InvPackQuery)).first() is None
+
+
+def test_editing_a_query_touches_its_packs(admin):
+    qid = mkquery(admin).get_json()['id']
+    admin.put('/osquery/packs/1/queries', json={'query_ids': [qid]})
+    pack = db.session.get(m.InvQueryPack, 1)
+    pack.updated_at = datetime(2000, 1, 1); db.session.commit()
+    admin.put('/osquery/queries/%d' % qid, json={'interval': 7200})
+    db.session.expire_all()
+    assert db.session.get(m.InvQueryPack, 1).updated_at.year > 2000
 
 
 def test_pack_crud_and_groups(admin):
@@ -173,9 +209,14 @@ def test_migration_runs_and_seeds():
             mig.upgrade()
         assert [r[0] for r in conn.execute(sa.text('select name from inv_query order by name'))] == ['apps', 'os_version', 'system_info']
         assert conn.execute(sa.text("select count(*) from inv_query_pack where name='default'")).scalar() == 1
+        held = [r[0] for r in conn.execute(sa.text(
+            "select q.name from inv_pack_query l join inv_query q on q.id = l.query_id "
+            "join inv_query_pack p on p.id = l.pack_id where p.name = 'default' order by q.name"))]
+        assert held == ['apps', 'os_version', 'system_info']          # the default pack holds the seeded queries
+        assert [r[0] for r in conn.execute(sa.text('select mode from inv_query where name = :n'), {'n': 'apps'})] == ['diff']
         with Operations.context(MigrationContext.configure(conn)):
             mig.downgrade()
-        assert not sa.inspect(conn).has_table('inv_query')
+        assert not sa.inspect(conn).has_table('inv_query') and not sa.inspect(conn).has_table('inv_pack_query')
 
 
 def test_pages_render_and_nav_entry(admin, plain):
@@ -195,16 +236,16 @@ def test_groups_for_assignment_page_come_from_the_database(admin):
 
 def test_query_pages_are_full_pages(admin, plain):
     qid = mkquery(admin, ignore_columns=['path']).get_json()['id']
-    # new: admin only
+    # new: admin only, and there is no pack to choose
     assert plain.get('/osquery/queries/new').status_code == 403
-    html = admin.get('/osquery/queries/new?pack=1').get_data(as_text=True)
-    assert 'id="querySave"' in html and 'id="qPack"' in html and 'id="queryModal"' not in html
-    assert '<option value="1" selected>' in html
-    # edit: filled in, pack locked, version shown
+    html = admin.get('/osquery/queries/new').get_data(as_text=True)
+    assert 'id="querySave"' in html and 'id="qPack"' not in html and 'id="queryModal"' not in html
+    # edit: filled in, version shown, says it is in no pack yet
     html = admin.get('/osquery/queries/%d/edit' % qid).get_data(as_text=True)
     assert 'value="apps"' in html and 'value="path"' in html and '(version 1)' in html
-    assert '<select id="qPack" class="form-select" disabled>' in html
-    assert 'id="querySave"' in html
+    assert 'in no pack' in html and 'id="querySave"' in html
+    admin.put('/osquery/packs/1/queries', json={'query_ids': [qid]})
+    assert 'In packs: default' in admin.get('/osquery/queries/%d/edit' % qid).get_data(as_text=True)
     # non-admin sees it read-only: no save button, inputs disabled
     html = plain.get('/osquery/queries/%d/edit' % qid).get_data(as_text=True)
     assert 'id="querySave"' not in html and 'id="qSql"' in html and 'disabled' in html and '>Back<' in html
@@ -219,7 +260,7 @@ def test_query_edit_page_escapes_the_sql(admin):
 
 def test_queries_list_page_has_no_modal(admin):
     html = admin.get('/osquery/queries').get_data(as_text=True)
-    assert 'id="queryModal"' not in html and '/osquery/queries/new' in html
+    assert 'id="queryModal"' not in html and '/osquery/queries/new' in html and 'In no pack' in html
 
 
 def test_open_dialog_css_only_targets_a_showing_dialog():

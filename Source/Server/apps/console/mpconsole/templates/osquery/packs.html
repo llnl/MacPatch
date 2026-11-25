@@ -11,8 +11,8 @@
 
 {% block bodyPanel %}
 	<p class="text-muted small">
-		A query pack is a named set of queries. The <b>default</b> pack goes to every client; any other pack goes to the
-		client groups it is assigned to (a query there replaces a default one with the same name).
+		A query pack is a named set of queries from the <a href="{{ url_for('osquery.queriesPage') }}">query library</a>. The <b>default</b> pack goes
+		to every client; any other pack goes to the client groups it is assigned to. A query can be in several packs.
 	</p>
 	<div id="toolbar">
 		{% if can_edit %}
@@ -49,6 +49,28 @@
 		</div>
 	</div>
 
+	<!-- choose the queries of a pack -->
+	<div class="modal fade" id="queriesModal" tabindex="-1" aria-hidden="true">
+		<div class="modal-dialog modal-lg">
+			<div class="modal-content">
+				<div class="modal-header">
+					<h5 class="modal-title" id="queriesModalTitle">Queries</h5>
+					<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+				</div>
+				<div class="modal-body">
+					<p class="small text-muted">Check the queries this pack holds. Queries are created on the
+						<a href="{{ url_for('osquery.queriesPage') }}">Queries</a> page.</p>
+					<div id="queriesList" style="max-height: 55vh; overflow: auto;"></div>
+					<div class="text-danger small mt-2" id="queriesError"></div>
+				</div>
+				<div class="modal-footer">
+					<button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+					<button type="button" class="btn btn-primary" id="queriesSave">Save</button>
+				</div>
+			</div>
+		</div>
+	</div>
+
 	<!-- assign pack to client groups -->
 	<div class="modal fade" id="groupsModal" tabindex="-1" aria-hidden="true">
 		<div class="modal-dialog">
@@ -80,6 +102,8 @@
 		var canEdit = {{ can_edit | tojson }};
 		var allGroups = {{ groups | tojson }};
 		var packs = [];
+		var library = [];
+		var queriesFor = null;
 		var editing = null;       // pack being edited, null when adding
 		var groupsFor = null;
 
@@ -87,8 +111,8 @@
 		function modal(id) { return bootstrap.Modal.getOrCreateInstance($(id)); }
 		function rowFor(p) {
 			return { id: p.id, name: p.name, enabled: p.enabled ? 'Yes' : 'No', is_default: p.name === 'default',
-			         queries: p.queries.length, groups: p.name === 'default' ? 'All clients' : p.group_ids.length,
-			         group_ids: p.group_ids, updated_at: p.updated_at };
+			         queries: p.query_ids.length, groups: p.name === 'default' ? 'All clients' : p.group_ids.length,
+			         group_ids: p.group_ids, query_ids: p.query_ids, updated_at: p.updated_at };
 		}
 
 		var table = MPTable.create('#table', {
@@ -106,8 +130,8 @@
 			data: [],
 			actionsWidth: 150,
 			actions: [
-				{ name: 'queries', icon: 'fa-terminal', title: 'Queries in this pack',
-				  onClick: function (row) { window.location.href = '/osquery/queries?pack=' + encodeURIComponent(row.id); } },
+				{ name: 'queries', icon: 'fa-terminal', title: canEdit ? 'Choose the queries in this pack' : 'Queries in this pack',
+				  onClick: function (row) { openQueries(row); } },
 				{ name: 'groups', icon: 'fa-object-group', title: 'Assign to client groups',
 				  show: function (row) { return canEdit && !row.is_default; },
 				  onClick: function (row) { openGroups(row); } },
@@ -117,7 +141,7 @@
 				{ name: 'remove', icon: 'fa-trash-o', title: 'Delete pack',
 				  show: function (row) { return canEdit && !row.is_default; },
 				  onClick: function (row) {
-					if (!confirm('Delete the query pack "' + row.name + '" and its ' + row.queries + ' queries?')) return;
+					if (!confirm('Delete the query pack "' + row.name + '"? Its ' + row.queries + ' queries stay in the library.')) return;
 					MPHttp.request('/osquery/packs/' + row.id, { method: 'DELETE' })
 						.then(load)
 						.catch(function (err) { alert(MPHttp.errorMessage(err)); });
@@ -127,7 +151,7 @@
 
 		function load() {
 			return MPHttp.getJSON('/osquery/packs').then(function (r) {
-				packs = r.data;
+				packs = r.data; library = r.queries;
 				table.load(packs.map(rowFor));
 			}).catch(function (err) { alert(MPHttp.errorMessage(err)); });
 		}
@@ -151,6 +175,38 @@
 				: MPHttp.sendJSON('/osquery/packs', body);
 			req.then(function () { modal('packModal').hide(); return load(); })
 			   .catch(function (err) { $('packError').textContent = MPHttp.errorMessage(err); });
+		});
+
+		function openQueries(row) {
+			queriesFor = row;
+			$('queriesModalTitle').textContent = (canEdit ? 'Queries in "' : 'Queries in "') + row.name + '"';
+			$('queriesError').textContent = '';
+			var box = $('queriesList');
+			box.textContent = '';
+			if (!library.length) { box.textContent = 'There are no queries yet. Create them on the Queries page.'; }
+			library.forEach(function (q) {
+				var div = document.createElement('div');
+				div.className = 'form-check';
+				var cb = document.createElement('input');
+				cb.type = 'checkbox'; cb.className = 'form-check-input'; cb.value = q.id;
+				cb.id = 'qry_' + q.id; cb.checked = row.query_ids.indexOf(q.id) >= 0; cb.disabled = !canEdit;
+				var lb = document.createElement('label');
+				lb.className = 'form-check-label'; lb.htmlFor = cb.id;
+				var nm = document.createElement('b'); nm.textContent = q.name;
+				var info = document.createElement('span'); info.className = 'text-muted small';
+				info.textContent = '  ' + q.mode + ', every ' + q.interval + 's' + (q.enabled ? '' : ', disabled');
+				lb.appendChild(nm); lb.appendChild(info);
+				div.appendChild(cb); div.appendChild(lb); box.appendChild(div);
+			});
+			$('queriesSave').style.display = canEdit ? '' : 'none';
+			modal('queriesModal').show();
+		}
+
+		$('queriesSave').addEventListener('click', function () {
+			var ids = Array.prototype.map.call($('queriesList').querySelectorAll('input:checked'), function (c) { return Number(c.value); });
+			MPHttp.sendJSONAs('PUT', '/osquery/packs/' + queriesFor.id + '/queries', { query_ids: ids })
+				.then(function () { modal('queriesModal').hide(); return load(); })
+				.catch(function (err) { $('queriesError').textContent = MPHttp.errorMessage(err); });
 		});
 
 		function openGroups(row) {

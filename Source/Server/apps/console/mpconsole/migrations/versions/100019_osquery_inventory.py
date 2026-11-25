@@ -30,16 +30,17 @@ def upgrade():
         sa.Column('updated_at', sa.DateTime(), nullable=False, server_default=sa.func.now()))
     op.create_table('inv_query',
         sa.Column('id', sa.Integer(), primary_key=True, autoincrement=True),
-        sa.Column('pack_id', sa.Integer(), sa.ForeignKey('inv_query_pack.id', ondelete='CASCADE'), nullable=False),
-        sa.Column('name', sa.String(64), nullable=False),
+        sa.Column('name', sa.String(64), nullable=False, unique=True),
         sa.Column('sql', sa.Text(), nullable=False),
         sa.Column('interval', sa.Integer(), nullable=False, server_default='86400'),
         sa.Column('mode', sa.String(16), nullable=False, server_default='snapshot'),
         sa.Column('version', sa.Integer(), nullable=False, server_default='1'),
         sa.Column('ignore_columns', sa.JSON(), nullable=True),
         sa.Column('max_rows', sa.Integer(), nullable=False, server_default='5000'),
-        sa.Column('enabled', sa.Integer(), nullable=False, server_default='1'),
-        sa.UniqueConstraint('pack_id', 'name', name='uq_inv_query_pack_name'))
+        sa.Column('enabled', sa.Integer(), nullable=False, server_default='1'))
+    op.create_table('inv_pack_query',
+        sa.Column('pack_id', sa.Integer(), sa.ForeignKey('inv_query_pack.id', ondelete='CASCADE'), primary_key=True),
+        sa.Column('query_id', sa.Integer(), sa.ForeignKey('inv_query.id', ondelete='CASCADE'), primary_key=True))
     op.create_table('inv_pack_assignment',
         sa.Column('pack_id', sa.Integer(), sa.ForeignKey('inv_query_pack.id', ondelete='CASCADE'), primary_key=True),
         sa.Column('group_id', sa.String(64), primary_key=True))
@@ -87,17 +88,20 @@ def upgrade():
         return
     bind = op.get_bind()
     pack = sa.table('inv_query_pack', sa.column('id'), sa.column('name'), sa.column('enabled'), sa.column('updated_at'))
-    query = sa.table('inv_query', sa.column('pack_id'), sa.column('name'), sa.column('sql'), sa.column('interval'),
+    query = sa.table('inv_query', sa.column('id'), sa.column('name'), sa.column('sql'), sa.column('interval'),
                      sa.column('mode'), sa.column('version'), sa.column('ignore_columns', sa.JSON()),
                      sa.column('max_rows'), sa.column('enabled'))
+    link = sa.table('inv_pack_query', sa.column('pack_id'), sa.column('query_id'))
     bind.execute(pack.insert().values(name='default', enabled=1, updated_at=datetime.now()))
     pack_id = bind.execute(sa.select(pack.c.id).where(pack.c.name == 'default')).scalar_one()
     for name, sql, mode in DEFAULT_QUERIES:
-        bind.execute(query.insert().values(pack_id=pack_id, name=name, sql=sql, interval=86400, mode=mode,
-                                           version=1, ignore_columns=[], max_rows=5000, enabled=1))
+        bind.execute(query.insert().values(name=name, sql=sql, interval=86400, mode=mode, version=1,
+                                           ignore_columns=[], max_rows=5000, enabled=1))
+        query_id = bind.execute(sa.select(query.c.id).where(query.c.name == name)).scalar_one()
+        bind.execute(link.insert().values(pack_id=pack_id, query_id=query_id))
 
 
 def downgrade():
     for t in ('inv_staging', 'inv_history', 'inv_current', 'inv_state', 'inv_client_caps', 'inv_pack_assignment',
-              'inv_query', 'inv_query_pack'):
+              'inv_pack_query', 'inv_query', 'inv_query_pack'):
         op.drop_table(t)

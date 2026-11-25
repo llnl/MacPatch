@@ -22,7 +22,7 @@ def app():
     from mpapi.celery_app import init_celery
     init_celery(app)
     with app.app_context():
-        for t in (m.InvQueryPack, m.InvQuery, m.InvPackAssignment, m.InvClientCaps, m.InvState, m.InvCurrent,
+        for t in (m.InvQueryPack, m.InvQuery, m.InvPackQuery, m.InvPackAssignment, m.InvClientCaps, m.InvState, m.InvCurrent,
                   m.InvHistory, m.InvStaging, m.MpClientGroupMembers):
             t.__table__.create(db.engine)
         svc.seed_default_pack()
@@ -118,6 +118,7 @@ def test_version_bump(app):
 
 def test_query_removed_purges_rows(app):
     stage(full())
+    db.session.execute(m.InvPackQuery.__table__.delete())
     db.session.execute(m.InvQuery.__table__.delete().where(m.InvQuery.name == 'apps'))
     db.session.commit()
     assert svc.purge_removed_queries() >= 3
@@ -171,19 +172,56 @@ def test_bad_payload_does_not_stop_queue(app):
 
 def test_pack_filters_by_caps_and_assignment(app):
     assert svc.build_pack('C1')['queries'] == []                # unknown capabilities
-    svc.save_capabilities('C1', {'osquery_version': '5', 'tables': ['apps', 'os_version']})
+    svc.save_capabilities('C1', {'osquery_version': '5', 'tables': ['apps', 'os_version', 'processes']})
     names = [q['name'] for q in svc.build_pack('C1')['queries']]
     assert names == ['apps', 'os_version']                      # system_info table missing
-    extra = m.InvQueryPack(name='sec', enabled=1)
-    db.session.add(extra); db.session.flush()
-    db.session.add(m.InvQuery(pack_id=extra.id, name='apps', sql='SELECT name FROM apps', interval=60, mode='snapshot'))
-    db.session.add(m.InvPackAssignment(pack_id=extra.id, group_id='G1'))
+    # a library query that is in no pack the client has is not served
+    procs = m.InvQuery(name='procs', sql='SELECT name FROM processes', interval=60, mode='snapshot')
+    sec = m.InvQueryPack(name='sec', enabled=1)
+    db.session.add_all([procs, sec]); db.session.flush()
+    db.session.add(m.InvPackQuery(pack_id=sec.id, query_id=procs.id))
+    db.session.add(m.InvPackAssignment(pack_id=sec.id, group_id='G1'))
+    db.session.commit()
+    assert 'procs' not in [q['name'] for q in svc.build_pack('C1')['queries']]
+    # ...until the client's group is assigned the pack
     db.session.add(m.MpClientGroupMembers(rid=1, group_id='G1', cuuid='C1'))
     db.session.commit()
     q = {q['name']: q for q in svc.build_pack('C1')['queries']}
-    assert q['apps']['interval'] == 60                          # assigned pack overrides the default one
+    assert sorted(q) == ['apps', 'os_version', 'procs'] and q['procs']['interval'] == 60
     h1 = svc.build_pack('C1')['pack_hash']
     assert svc.build_pack('C1')['pack_hash'] == h1
+    # a disabled pack drops its queries
+    sec.enabled = 0
+    db.session.commit()
+    assert 'procs' not in [q['name'] for q in svc.build_pack('C1')['queries']]
+
+
+def test_query_in_two_packs_is_served_once(app):
+    svc.save_capabilities('C1', {'osquery_version': '5', 'tables': TABLES})
+    apps = db.session.execute(select(m.InvQuery).where(m.InvQuery.name == 'apps')).scalar_one()
+    sec = m.InvQueryPack(name='sec', enabled=1)
+    db.session.add(sec); db.session.flush()
+    db.session.add(m.InvPackQuery(pack_id=sec.id, query_id=apps.id))
+    db.session.add(m.InvPackAssignment(pack_id=sec.id, group_id='G1'))
+    db.session.add(m.MpClientGroupMembers(rid=1, group_id='G1', cuuid='C1'))
+    db.session.commit()
+    assert [q['name'] for q in svc.build_pack('C1')['queries']].count('apps') == 1
+
+
+def test_seed_is_idempotent_and_links_default_queries(app):
+    pack = svc.seed_default_pack()
+    assert pack.name == 'default'
+    linked = db.session.execute(select(m.InvQuery.name).join(m.InvPackQuery, m.InvPackQuery.query_id == m.InvQuery.id)
+                                .where(m.InvPackQuery.pack_id == pack.id)).scalars().all()
+    assert sorted(linked) == ['apps', 'os_version', 'system_info']
+
+
+def test_query_only_in_a_removed_pack_is_purged(app):
+    stage(full())
+    apps = db.session.execute(select(m.InvQuery).where(m.InvQuery.name == 'apps')).scalar_one()
+    db.session.execute(m.InvPackQuery.__table__.delete().where(m.InvPackQuery.query_id == apps.id))   # taken out of every pack
+    db.session.commit()
+    assert svc.purge_removed_queries() >= 3 and current() == set()
 
 
 def test_retention(app):

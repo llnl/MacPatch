@@ -1431,14 +1431,13 @@ class InvQueryPack(CommonBase):
 	enabled     = Column(Integer, nullable=False, server_default='1')
 	updated_at  = Column(DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
 
-# inv_query: one query of a pack. Changing `sql` bumps `version`, which makes agents send a full result.
+# inv_query: a query in the shared library. Its name is unique and is the key of the rows it collects.
+# Changing `sql` bumps `version`, which makes agents send a full result.
 class InvQuery(CommonBase):
 	__tablename__ = 'inv_query'
-	__table_args__ = (UniqueConstraint('pack_id', 'name', name='uq_inv_query_pack_name'),)
 
 	id             = Column(Integer, primary_key=True, autoincrement=True)
-	pack_id        = Column(Integer, ForeignKey('inv_query_pack.id', ondelete='CASCADE'), nullable=False)
-	name           = Column(String(64), nullable=False)
+	name           = Column(String(64), nullable=False, unique=True)
 	sql            = Column('sql', Text, nullable=False)
 	interval       = Column('interval', Integer, nullable=False, server_default='86400')
 	mode           = Column(String(16), nullable=False, server_default='snapshot')
@@ -1446,6 +1445,13 @@ class InvQuery(CommonBase):
 	ignore_columns = Column(JSON, nullable=True)
 	max_rows       = Column(Integer, nullable=False, server_default='5000')
 	enabled        = Column(Integer, nullable=False, server_default='1')
+
+# inv_pack_query: which queries are in which pack (a query can be in several packs)
+class InvPackQuery(CommonBase):
+	__tablename__ = 'inv_pack_query'
+
+	pack_id   = Column(Integer, ForeignKey('inv_query_pack.id', ondelete='CASCADE'), primary_key=True)
+	query_id  = Column(Integer, ForeignKey('inv_query.id', ondelete='CASCADE'), primary_key=True)
 
 # inv_pack_assignment: pack -> client group
 class InvPackAssignment(CommonBase):

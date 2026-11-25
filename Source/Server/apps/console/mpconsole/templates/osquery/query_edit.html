@@ -7,21 +7,10 @@
 {% block bodyPanel %}
 	{% set ro = 'disabled' if not can_edit else '' %}
 	<form id="queryForm" class="col-xl-9 px-0" autocomplete="off" onsubmit="return false;">
-		<div class="row">
-			<div class="col-md-6 mb-3">
-				<label for="qPack" class="form-label">Pack</label>
-				<select id="qPack" class="form-select" {% if query or not can_edit %}disabled{% endif %}>
-					{% for p in packs %}
-					<option value="{{ p.id }}" {% if p.id == pack_id %}selected{% endif %}>{{ p.name }}</option>
-					{% endfor %}
-				</select>
-				{% if query %}<div class="form-text">A query stays in its pack.</div>{% endif %}
-			</div>
-			<div class="col-md-6 mb-3">
-				<label for="qName" class="form-label">Name</label>
-				<input type="text" class="form-control" id="qName" maxlength="64" value="{{ query.name if query else '' }}" {{ ro }}>
-				<div class="form-text">Letters, digits, _ . and - only. A query with the same name in the default pack is replaced for clients in this pack's groups.</div>
-			</div>
+		<div class="mb-3">
+			<label for="qName" class="form-label">Name</label>
+			<input type="text" class="form-control" id="qName" maxlength="64" value="{{ query.name if query else '' }}" {{ ro }}>
+			<div class="form-text">Letters, digits, _ . and - only. The name is unique and is the key of the rows this query collects, so renaming raises the version.</div>
 		</div>
 
 		<div class="mb-3">
@@ -69,11 +58,18 @@
 		</div>
 		{% endif %}
 
+		<p class="small text-muted">
+			{% if query and packs %}In packs: {{ packs | join(', ') }}.
+			{% elif query %}This query is in no pack, so no client runs it yet.
+			{% else %}{% endif %}
+			Choose which packs hold a query on the <a href="{{ url_for('osquery.packsPage') }}">Query Packs</a> page.
+		</p>
+
 		<div class="text-danger mb-3" id="queryError" role="alert"></div>
 
 		<div class="d-flex gap-2">
 			{% if can_edit %}<button type="button" class="btn btn-primary" id="querySave">Save</button>{% endif %}
-			<a class="btn btn-secondary" id="queryCancel" href="{{ url_for('osquery.queriesPage') }}?pack={{ pack_id }}">{{ 'Cancel' if can_edit else 'Back' }}</a>
+			<a class="btn btn-secondary" id="queryCancel" href="{{ url_for('osquery.queriesPage') }}">{{ 'Cancel' if can_edit else 'Back' }}</a>
 		</div>
 	</form>
 {% endblock %}
@@ -103,10 +99,8 @@
 			save.disabled = true;
 			var req = queryId
 				? MPHttp.sendJSONAs('PUT', '/osquery/queries/' + queryId, body)
-				: MPHttp.sendJSON('/osquery/packs/' + $('qPack').value + '/queries', body);
-			req.then(function () {
-				window.location.href = queryId ? back : '/osquery/queries?pack=' + encodeURIComponent($('qPack').value);
-			}).catch(function (err) {
+				: MPHttp.sendJSON('/osquery/queries', body);
+			req.then(function () { window.location.href = back; }).catch(function (err) {
 				$('queryError').textContent = MPHttp.errorMessage(err);
 				save.disabled = false;
 			});

@@ -4,15 +4,17 @@ osquery inventory in the console (JSON endpoints, the pages are templates on top
 Pages: /osquery/queries (+ /queries/new, /queries/<id>/edit) and /osquery/query-packs (sidebar section Inventory)
 
 Query editor (admin right or local admin)
-    GET    /osquery/packs                       packs with their queries and assigned groups
+    GET    /osquery/packs                       {data: packs (with query_ids and group_ids), queries: the library}
     POST   /osquery/packs                       {name, enabled}
     PUT    /osquery/packs/<id>                  {name, enabled}
-    DELETE /osquery/packs/<id>
+    DELETE /osquery/packs/<id>                  (the queries stay in the library)
     PUT    /osquery/packs/<id>/groups           {group_ids: [..]}
-    POST   /osquery/packs/<id>/queries          {name, sql, interval, mode, ignore_columns, max_rows, enabled}
-    PUT    /osquery/queries/<id>                same fields, all optional; `version` goes up when `sql` or
-                                                `ignore_columns` change (agents then send a full result)
-    DELETE /osquery/queries/<id>
+    PUT    /osquery/packs/<id>/queries          {query_ids: [..]}   which queries the pack holds
+    POST   /osquery/queries                     {name, sql, interval, mode, ignore_columns, max_rows, enabled}
+    PUT    /osquery/queries/<id>                same fields, all optional; `version` goes up when `sql`,
+                                                `ignore_columns`, `mode` or `name` change (agents then send a full result)
+    DELETE /osquery/queries/<id>                also takes it out of every pack
+    A query belongs to the library; packs only list queries. Query names are unique.
 Reports (any signed in user)
     GET /osquery/apps?bundle_id=&name=          who has an app, with versions
     GET /osquery/client/<cuuid>                 current inventory of one client, grouped by query
@@ -27,8 +29,8 @@ from sqlalchemy import desc, select
 from . import osquery
 from mpconsole.app import db
 from mpconsole.app_decorators import login_required
-from mpconsole.model import (InvClientCaps, InvCurrent, InvHistory, InvPackAssignment, InvQuery, InvQueryPack,
-							 InvState, MpClient, MpClientGroups)
+from mpconsole.model import (InvClientCaps, InvCurrent, InvHistory, InvPackAssignment, InvPackQuery, InvQuery,
+							 InvQueryPack, InvState, MpClient, MpClientGroups)
 from mpconsole.modes import adminRole, localAdmin
 from mpconsole import osq_core as core
 
@@ -55,7 +57,7 @@ def _int(v, lo, hi):
 
 
 def _query_dict(q):
-	return {'id': q.id, 'pack_id': q.pack_id, 'name': q.name, 'sql': q.sql, 'interval': q.interval, 'mode': q.mode,
+	return {'id': q.id, 'name': q.name, 'sql': q.sql, 'interval': q.interval, 'mode': q.mode,
 			'version': q.version, 'ignore_columns': q.ignore_columns or [], 'max_rows': q.max_rows,
 			'enabled': bool(q.enabled)}
 
@@ -105,20 +107,12 @@ def queriesPage():
 	return render_template('osquery/queries.html', title='Inventory Queries', can_edit=_admin())
 
 
-def _pack_choices():
-	return [{'id': p.id, 'name': p.name} for p in InvQueryPack.query.order_by(InvQueryPack.name).all()]
-
-
 @osquery.route('/queries/new', methods=['GET'])
 @login_required
 def queryNewPage():
 	if not _admin():
 		return 'Administrator access is required.', 403
-	packs = _pack_choices()
-	wanted = request.args.get('pack', type=int)
-	pack_id = wanted if wanted in [p['id'] for p in packs] else (packs[0]['id'] if packs else None)
-	return render_template('osquery/query_edit.html', title='Add Inventory Query', can_edit=True, query=None,
-						   packs=packs, pack_id=pack_id)
+	return render_template('osquery/query_edit.html', title='Add Inventory Query', can_edit=True, query=None, packs=[])
 
 
 @osquery.route('/queries/<int:query_id>/edit', methods=['GET'])
@@ -127,8 +121,10 @@ def queryEditPage(query_id):
 	q = db.session.get(InvQuery, query_id)
 	if q is None:
 		return 'Query not found.', 404
+	in_packs = [p.name for p in InvQueryPack.query.join(InvPackQuery, InvPackQuery.pack_id == InvQueryPack.id)
+				.filter(InvPackQuery.query_id == q.id).order_by(InvQueryPack.name).all()]
 	return render_template('osquery/query_edit.html', title=('Edit' if _admin() else 'View') + ' Inventory Query',
-						   can_edit=_admin(), query=_query_dict(q), packs=_pack_choices(), pack_id=q.pack_id)
+						   can_edit=_admin(), query=_query_dict(q), packs=in_packs)
 
 
 @osquery.route('/query-packs', methods=['GET'])
@@ -144,15 +140,16 @@ def packsPage():
 @osquery.route('/packs', methods=['GET'])
 @login_required
 def packs():
-	groups = {}
+	groups, members = {}, {}
 	for a in InvPackAssignment.query.all():
 		groups.setdefault(a.pack_id, []).append(a.group_id)
-	by_pack = {}
-	for q in InvQuery.query.order_by(InvQuery.name).all():
-		by_pack.setdefault(q.pack_id, []).append(_query_dict(q))
-	return jsonify(data=[{'id': p.id, 'name': p.name, 'enabled': bool(p.enabled), 'updated_at': str(p.updated_at),
-						  'group_ids': sorted(groups.get(p.id, [])), 'queries': by_pack.get(p.id, [])}
-						 for p in InvQueryPack.query.order_by(InvQueryPack.name).all()])
+	for l in InvPackQuery.query.all():
+		members.setdefault(l.pack_id, []).append(l.query_id)
+	return jsonify(
+		data=[{'id': p.id, 'name': p.name, 'enabled': bool(p.enabled), 'updated_at': str(p.updated_at),
+			   'group_ids': sorted(groups.get(p.id, [])), 'query_ids': sorted(members.get(p.id, []))}
+			  for p in InvQueryPack.query.order_by(InvQueryPack.name).all()],
+		queries=[_query_dict(q) for q in InvQuery.query.order_by(InvQuery.name).all()])
 
 
 @osquery.route('/packs', methods=['POST'])
@@ -206,8 +203,8 @@ def packDelete(pack_id):
 		return _bad('Pack not found.', 404)
 	if pack.name == 'default':
 		return _bad('The default pack cannot be deleted.')
-	# explicit deletes: SQLite and older MySQL tables may not enforce ON DELETE CASCADE
-	InvQuery.query.filter(InvQuery.pack_id == pack_id).delete()
+	# explicit deletes: SQLite and older MySQL tables may not enforce ON DELETE CASCADE; the queries stay
+	InvPackQuery.query.filter(InvPackQuery.pack_id == pack_id).delete()
 	InvPackAssignment.query.filter(InvPackAssignment.pack_id == pack_id).delete()
 	db.session.delete(pack)
 	db.session.commit()
@@ -236,15 +233,44 @@ def packGroups(pack_id):
 	return jsonify(result='ok')
 
 
-# --------------------------------------------------------------------------- queries
+# --------------------------------------------------------------------------- pack contents
 
-@osquery.route('/packs/<int:pack_id>/queries', methods=['POST'])
+@osquery.route('/packs/<int:pack_id>/queries', methods=['PUT'])
 @login_required
-def queryAdd(pack_id):
+def packQueries(pack_id):
 	if not _admin():
 		return _forbidden()
 	if db.session.get(InvQueryPack, pack_id) is None:
 		return _bad('Pack not found.', 404)
+	ids = (request.get_json(silent=True) or {}).get('query_ids')
+	if not isinstance(ids, list) or not all(_int(i, 1, 2**31 - 1) for i in ids):
+		return _bad('query_ids must be a list of query ids.')
+	ids = sorted(set(ids))
+	known = {i for (i,) in db.session.execute(select(InvQuery.id).where(InvQuery.id.in_(ids)))} if ids else set()
+	if set(ids) - known:
+		return _bad('Unknown query id: %s' % ', '.join(str(i) for i in sorted(set(ids) - known)))
+	InvPackQuery.query.filter(InvPackQuery.pack_id == pack_id).delete()
+	for i in ids:
+		db.session.add(InvPackQuery(pack_id=pack_id, query_id=i))
+	db.session.query(InvQueryPack).filter(InvQueryPack.id == pack_id).update({'updated_at': datetime.now()})
+	db.session.commit()
+	return jsonify(result='ok')
+
+
+# --------------------------------------------------------------------------- queries
+
+def _touch_packs_of(query_id):
+	"""Packs holding the query changed: keep their modified time current."""
+	ids = [p for (p,) in db.session.execute(select(InvPackQuery.pack_id).where(InvPackQuery.query_id == query_id))]
+	if ids:
+		db.session.query(InvQueryPack).filter(InvQueryPack.id.in_(ids)).update({'updated_at': datetime.now()}, synchronize_session=False)
+
+
+@osquery.route('/queries', methods=['POST'])
+@login_required
+def queryAdd():
+	if not _admin():
+		return _forbidden()
 	body = request.get_json(silent=True) or {}
 	for f in ('name', 'sql'):
 		if f not in body:
@@ -252,11 +278,10 @@ def queryAdd(pack_id):
 	clean, err = _check_query(body)
 	if err:
 		return _bad(err)
-	if InvQuery.query.filter(InvQuery.pack_id == pack_id, InvQuery.name == clean['name']).first():
-		return _bad('A query with that name exists in the pack.', 409)
-	q = InvQuery(pack_id=pack_id, version=1, **clean)
+	if InvQuery.query.filter(InvQuery.name == clean['name']).first():
+		return _bad('A query with that name exists.', 409)
+	q = InvQuery(version=1, **clean)
 	db.session.add(q)
-	db.session.query(InvQueryPack).filter(InvQueryPack.id == pack_id).update({'updated_at': datetime.now()})
 	db.session.commit()
 	return jsonify(id=q.id, version=1), 201
 
@@ -273,9 +298,8 @@ def queryEdit(query_id):
 	clean, err = _check_query({k: v for k, v in body.items() if k in EDIT_FIELDS})
 	if err:
 		return _bad(err)
-	if 'name' in clean and clean['name'] != q.name and \
-			InvQuery.query.filter(InvQuery.pack_id == q.pack_id, InvQuery.name == clean['name']).first():
-		return _bad('A query with that name exists in the pack.', 409)
+	if 'name' in clean and clean['name'] != q.name and InvQuery.query.filter(InvQuery.name == clean['name']).first():
+		return _bad('A query with that name exists.', 409)
 
 	bump = ('sql' in clean and clean['sql'] != q.sql) or \
 		('ignore_columns' in clean and clean['ignore_columns'] != sorted(q.ignore_columns or [])) or \
@@ -285,7 +309,7 @@ def queryEdit(query_id):
 		setattr(q, k, v)
 	if bump:
 		q.version += 1
-	db.session.query(InvQueryPack).filter(InvQueryPack.id == q.pack_id).update({'updated_at': datetime.now()})
+	_touch_packs_of(q.id)
 	db.session.commit()
 	return jsonify(result='ok', version=q.version)
 
@@ -298,7 +322,8 @@ def queryDelete(query_id):
 	q = db.session.get(InvQuery, query_id)
 	if q is None:
 		return _bad('Query not found.', 404)
-	db.session.query(InvQueryPack).filter(InvQueryPack.id == q.pack_id).update({'updated_at': datetime.now()})
+	_touch_packs_of(q.id)
+	InvPackQuery.query.filter(InvPackQuery.query_id == q.id).delete()
 	db.session.delete(q)
 	db.session.commit()
 	return jsonify(result='ok')   # the API worker purges the rows of a query no pack has any more
