@@ -151,3 +151,6 @@ _tests/
 # MPAgentUploader build output
 /Source/MPAgentUploader/build/
 /Source/MPAgentUploader/dist/
+
+# Redis dump files
+dump.rdb
