@@ -3,7 +3,7 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 53;
+	objectVersion = 70;
 	objects = {
 
 /* Begin PBXBuildFile section */
@@ -13,6 +13,7 @@
 		8F1156222EF9A8AB00DBB60F /* TasksDaemon.m in Sources */ = {isa = PBXBuildFile; fileRef = 8F1156212EF9A8AB00DBB60F /* TasksDaemon.m */; };
 		8F1B0805223707D3004D2ACF /* libMPLibrary.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 8F1B0804223707D3004D2ACF /* libMPLibrary.a */; };
 		8F2FC03E1E205523004710C7 /* MPFirmware.m in Sources */ = {isa = PBXBuildFile; fileRef = 8F2FC03D1E205523004710C7 /* MPFirmware.m */; };
+		8F41C08B30B75DE1005698C2 /* libEndpointSecurity.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = 8F41C08A30B75DE1005698C2 /* libEndpointSecurity.tbd */; };
 		8F4B1EED16DD77BD00E15A9E /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8F4B1EEC16DD77BD00E15A9E /* Foundation.framework */; };
 		8F4B1EF016DD77BD00E15A9E /* main.m in Sources */ = {isa = PBXBuildFile; fileRef = 8F4B1EEF16DD77BD00E15A9E /* main.m */; };
 		8F4B1EF416DD77BD00E15A9E /* MPAgent.1 in CopyFiles */ = {isa = PBXBuildFile; fileRef = 8F4B1EF316DD77BD00E15A9E /* MPAgent.1 */; };
@@ -89,6 +90,7 @@
 		8F1B0804223707D3004D2ACF /* libMPLibrary.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; path = libMPLibrary.a; sourceTree = BUILT_PRODUCTS_DIR; };
 		8F2FC03C1E205523004710C7 /* MPFirmware.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = MPFirmware.h; sourceTree = "<group>"; };
 		8F2FC03D1E205523004710C7 /* MPFirmware.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = MPFirmware.m; sourceTree = "<group>"; };
+		8F41C08A30B75DE1005698C2 /* libEndpointSecurity.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libEndpointSecurity.tbd; path = usr/lib/libEndpointSecurity.tbd; sourceTree = SDKROOT; };
 		8F4B1EE916DD77BD00E15A9E /* MPAgent */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = MPAgent; sourceTree = BUILT_PRODUCTS_DIR; };
 		8F4B1EEC16DD77BD00E15A9E /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		8F4B1EEF16DD77BD00E15A9E /* main.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = main.m; sourceTree = "<group>"; };
@@ -185,11 +187,16 @@
 		8FFEF390224D391A00D9BF8E /* SysInfoCacheGen.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = SysInfoCacheGen.m; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		8F41C07A30B75B70005698C2 /* OSQuery */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = OSQuery; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+
 /* Begin PBXFrameworksBuildPhase section */
 		8F4B1EE616DD77BD00E15A9E /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				8F41C08B30B75DE1005698C2 /* libEndpointSecurity.tbd in Frameworks */,
 				8FF748182F1167EC0018E610 /* StoreKit.framework in Frameworks */,
 				8FB1AB7827A45575003DC95C /* libcurl.tbd in Frameworks */,
 				8F1B0805223707D3004D2ACF /* libMPLibrary.a in Frameworks */,
@@ -234,6 +241,7 @@
 		8F4B1EEB16DD77BD00E15A9E /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
+				8F41C08A30B75DE1005698C2 /* libEndpointSecurity.tbd */,
 				8FF748172F1167EC0018E610 /* StoreKit.framework */,
 				8FB1AB7727A45570003DC95C /* libcurl.tbd */,
 				8FD5E0FD23A9723F00A47F7C /* libiconv.tbd */,
@@ -373,6 +381,7 @@
 		8FE03DD21B601926005D39EE /* Classes */ = {
 			isa = PBXGroup;
 			children = (
+				8F41C07A30B75B70005698C2 /* OSQuery */,
 				8FF748132F106D9D0018E610 /* FileVault */,
 				8FF7480B2F0F1E390018E610 /* Patching */,
 				8FF7E9CD210A557300678B93 /* Software */,
@@ -443,6 +452,9 @@
 			buildRules = (
 			);
 			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				8F41C07A30B75B70005698C2 /* OSQuery */,
 			);
 			name = MPAgent;
 			productName = MPAgent;
@@ -676,18 +688,61 @@
 				LIBRARY_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(HOME)/Developer/Xcode/MP32",
+					"$(PROJECT_DIR)/MPAgent/OSQuery",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.6;
 				MARKETING_VERSION = 3.7.1;
 				OTHER_LDFLAGS = (
 					"-ObjC",
-					"-all_load",
 					"-framework",
 					Foundation,
 					"-sectcreate",
 					__TEXT,
 					__info_plist,
 					"MPAgent/MPAgent-Info.plist",
+					"-force_load",
+					"$(SRCROOT)/MPAgent/OSQuery/libosquery.a",
+					"$(SRCROOT)/MPAgent/OSQuery/libosquery_deps.a",
+					"-lc++",
+					"-lz",
+					"-lresolv",
+					"-lbsm",
+					"-lxar",
+					"-lcups",
+					"-liconv",
+					"-framework",
+					Foundation,
+					"-framework",
+					CoreFoundation,
+					"-framework",
+					IOKit,
+					"-framework",
+					Security,
+					"-framework",
+					SystemConfiguration,
+					"-framework",
+					DiskArbitration,
+					"-framework",
+					CoreServices,
+					"-framework",
+					OpenDirectory,
+					"-framework",
+					CoreWLAN,
+					"-framework",
+					CoreBluetooth,
+					"-framework",
+					CoreGraphics,
+					"-framework",
+					AppKit,
+					"-framework",
+					CoreLocation,
+					"-framework",
+					OSLog,
+					"-framework",
+					ServiceManagement,
+					"-lEndpointSecurity",
+					"-lIOReport",
+					"-Wl,-U,_RDKAFKA_cJSON_InitHooks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = gov.llnl.MPAgent;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -732,18 +787,61 @@
 				LIBRARY_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(HOME)/Developer/Xcode/MP32",
+					"$(PROJECT_DIR)/MPAgent/OSQuery",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.6;
 				MARKETING_VERSION = 3.7.1;
 				OTHER_LDFLAGS = (
 					"-ObjC",
-					"-all_load",
 					"-framework",
 					Foundation,
 					"-sectcreate",
 					__TEXT,
 					__info_plist,
 					"MPAgent/MPAgent-Info.plist",
+					"-force_load",
+					"$(SRCROOT)/MPAgent/OSQuery/libosquery.a",
+					"$(SRCROOT)/MPAgent/OSQuery/libosquery_deps.a",
+					"-lc++",
+					"-lz",
+					"-lresolv",
+					"-lbsm",
+					"-lxar",
+					"-lcups",
+					"-liconv",
+					"-framework",
+					Foundation,
+					"-framework",
+					CoreFoundation,
+					"-framework",
+					IOKit,
+					"-framework",
+					Security,
+					"-framework",
+					SystemConfiguration,
+					"-framework",
+					DiskArbitration,
+					"-framework",
+					CoreServices,
+					"-framework",
+					OpenDirectory,
+					"-framework",
+					CoreWLAN,
+					"-framework",
+					CoreBluetooth,
+					"-framework",
+					CoreGraphics,
+					"-framework",
+					AppKit,
+					"-framework",
+					CoreLocation,
+					"-framework",
+					OSLog,
+					"-framework",
+					ServiceManagement,
+					"-lEndpointSecurity",
+					"-lIOReport",
+					"-Wl,-U,_RDKAFKA_cJSON_InitHooks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = gov.llnl.MPAgent;
 				PRODUCT_NAME = "$(TARGET_NAME)";
