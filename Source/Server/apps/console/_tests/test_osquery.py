@@ -269,3 +269,72 @@ def test_open_dialog_css_only_targets_a_showing_dialog():
     css = (CONSOLE / 'mpconsole/static/css/mp.css').read_text()
     assert 'body.modal-open .modal.show {' in css
     assert 'body.modal-open .modal {' not in css and 'body.modal-open .modal .modal-dialog' not in css
+
+
+# ------------------------------------------------------------------ migration 100019 on databases in odd states
+def _mig():
+    import sqlalchemy as sa
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    spec = importlib.util.spec_from_file_location('mig', CONSOLE / 'mpconsole/migrations/versions/100019_osquery_inventory.py')
+    mig = importlib.util.module_from_spec(spec); spec.loader.exec_module(mig)
+    mig.context = types.SimpleNamespace(is_offline_mode=lambda: False)
+
+    def run(conn):
+        with Operations.context(MigrationContext.configure(conn)):
+            mig.upgrade()
+    return sa, mig, run
+
+
+def _library(sa, conn):
+    return [tuple(r) for r in conn.execute(sa.text(
+        'select p.name, q.name from inv_pack_query l join inv_query_pack p on p.id = l.pack_id '
+        'join inv_query q on q.id = l.query_id order by 1, 2'))]
+
+
+def test_migration_completes_a_half_present_schema():
+    """Only some inv_* tables exist (an earlier version, or a manual cleanup): the missing ones are created."""
+    sa, mig, run = _mig()
+    with sa.create_engine('sqlite://').begin() as conn:
+        conn.execute(sa.text('create table inv_query_pack (id integer primary key autoincrement, name varchar(64) not null unique, '
+                             'enabled integer not null default 1, updated_at datetime not null default current_timestamp)'))
+        run(conn)
+        assert sorted(sa.inspect(conn).get_table_names()) == sorted(mig.ALL_TABLES)
+        assert _library(sa, conn) == [('default', 'apps'), ('default', 'os_version'), ('default', 'system_info')]
+        run(conn)                                                       # and again: nothing duplicated
+        assert len(_library(sa, conn)) == 3
+
+
+def test_migration_converts_the_first_layout_where_a_query_belonged_to_a_pack():
+    sa, mig, run = _mig()
+    with sa.create_engine('sqlite://').begin() as conn:
+        for ddl in (
+                'create table inv_query_pack (id integer primary key autoincrement, name varchar(64) not null unique, '
+                'enabled integer not null default 1, updated_at datetime not null default current_timestamp)',
+                'create table inv_query (id integer primary key autoincrement, pack_id integer not null, name varchar(64) not null, '
+                '"sql" text not null, "interval" integer not null default 86400, mode varchar(16) not null default \'snapshot\', '
+                'version integer not null default 1, ignore_columns json, max_rows integer not null default 5000, enabled integer not null default 1)',
+                'create table inv_pack_assignment (pack_id integer not null, group_id varchar(64) not null, primary key (pack_id, group_id))'):
+            conn.execute(sa.text(ddl))
+        conn.execute(sa.text("insert into inv_query_pack (id, name) values (1, 'default'), (2, 'security')"))
+        conn.execute(sa.text(
+            'insert into inv_query (pack_id, name, "sql", "interval", mode, version, ignore_columns, max_rows) values '
+            "(1, 'apps', 'SELECT name FROM apps', 86400, 'diff', 3, '[\"path\"]', 5000),"
+            "(2, 'apps', 'SELECT name, path FROM apps', 3600, 'snapshot', 2, '[]', 100),"      # same name in another pack
+            "(2, 'procs', 'SELECT name FROM processes', 600, 'snapshot', 1, '[]', 5000)"))
+        conn.execute(sa.text("insert into inv_pack_assignment values (2, 'G1')"))
+        run(conn)
+
+        assert 'pack_id' not in {c['name'] for c in sa.inspect(conn).get_columns('inv_query')}
+        assert [r[0] for r in conn.execute(sa.text('select name from inv_query order by id'))] == \
+            ['apps', 'apps_security', 'procs', 'system_info', 'os_version']          # the repeat is renamed, defaults seeded
+        lib = _library(sa, conn)
+        assert ('security', 'apps_security') in lib and ('security', 'procs') in lib and ('default', 'apps') in lib
+        ic = conn.execute(sa.select(sa.column('ignore_columns', sa.JSON())).select_from(sa.table('inv_query'))
+                          .where(sa.text("name = 'apps'"))).scalar()
+        assert ic == ['path']                                                          # a list, not a double-encoded string
+        assert [tuple(r) for r in conn.execute(sa.text("select version, mode from inv_query where name = 'apps'"))] == [(3, 'diff')]
+        assert [tuple(r) for r in conn.execute(sa.text('select * from inv_pack_assignment'))] == [(2, 'G1')]
+        before = _library(sa, conn)
+        run(conn)
+        assert _library(sa, conn) == before
