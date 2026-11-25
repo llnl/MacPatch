@@ -1,7 +1,7 @@
 """
 osquery inventory in the console (JSON endpoints, the pages are templates on top of these).
 
-Pages: /osquery/queries and /osquery/query-packs (sidebar section Inventory)
+Pages: /osquery/queries (+ /queries/new, /queries/<id>/edit) and /osquery/query-packs (sidebar section Inventory)
 
 Query editor (admin right or local admin)
     GET    /osquery/packs                       packs with their queries and assigned groups
@@ -103,6 +103,32 @@ def _check_query(body, current=None):
 @login_required
 def queriesPage():
 	return render_template('osquery/queries.html', title='Inventory Queries', can_edit=_admin())
+
+
+def _pack_choices():
+	return [{'id': p.id, 'name': p.name} for p in InvQueryPack.query.order_by(InvQueryPack.name).all()]
+
+
+@osquery.route('/queries/new', methods=['GET'])
+@login_required
+def queryNewPage():
+	if not _admin():
+		return 'Administrator access is required.', 403
+	packs = _pack_choices()
+	wanted = request.args.get('pack', type=int)
+	pack_id = wanted if wanted in [p['id'] for p in packs] else (packs[0]['id'] if packs else None)
+	return render_template('osquery/query_edit.html', title='Add Inventory Query', can_edit=True, query=None,
+						   packs=packs, pack_id=pack_id)
+
+
+@osquery.route('/queries/<int:query_id>/edit', methods=['GET'])
+@login_required
+def queryEditPage(query_id):
+	q = db.session.get(InvQuery, query_id)
+	if q is None:
+		return 'Query not found.', 404
+	return render_template('osquery/query_edit.html', title=('Edit' if _admin() else 'View') + ' Inventory Query',
+						   can_edit=_admin(), query=_query_dict(q), packs=_pack_choices(), pack_id=q.pack_id)
 
 
 @osquery.route('/query-packs', methods=['GET'])

@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+
+{% block pageHeader %}
+	{{ title }}{% if query %} <small class="text-muted">- {{ query.name }} (version {{ query.version }})</small>{% endif %}
+{% endblock %}
+
+{% block bodyPanel %}
+	{% set ro = 'disabled' if not can_edit else '' %}
+	<form id="queryForm" class="col-xl-9 px-0" autocomplete="off" onsubmit="return false;">
+		<div class="row">
+			<div class="col-md-6 mb-3">
+				<label for="qPack" class="form-label">Pack</label>
+				<select id="qPack" class="form-select" {% if query or not can_edit %}disabled{% endif %}>
+					{% for p in packs %}
+					<option value="{{ p.id }}" {% if p.id == pack_id %}selected{% endif %}>{{ p.name }}</option>
+					{% endfor %}
+				</select>
+				{% if query %}<div class="form-text">A query stays in its pack.</div>{% endif %}
+			</div>
+			<div class="col-md-6 mb-3">
+				<label for="qName" class="form-label">Name</label>
+				<input type="text" class="form-control" id="qName" maxlength="64" value="{{ query.name if query else '' }}" {{ ro }}>
+				<div class="form-text">Letters, digits, _ . and - only. A query with the same name in the default pack is replaced for clients in this pack's groups.</div>
+			</div>
+		</div>
+
+		<div class="mb-3">
+			<label for="qSql" class="form-label">SQL</label>
+			<textarea class="form-control font-monospace" id="qSql" rows="10" spellcheck="false" {{ ro }}
+			          placeholder="SELECT name, bundle_identifier, bundle_short_version, path FROM apps;">{{ query.sql if query else '' }}</textarea>
+			<div class="form-text">Runs on the client's embedded osquery. Only a single <code>SELECT</code> is allowed, and event tables (<code>*_events</code>) are not available.</div>
+		</div>
+
+		<div class="row">
+			<div class="col-md-4 mb-3">
+				<label for="qInterval" class="form-label">Interval (seconds)</label>
+				<input type="number" class="form-control" id="qInterval" min="60" value="{{ query.interval if query else 86400 }}" {{ ro }}>
+				<div class="form-text">Minimum 60. 86400 is once a day.</div>
+			</div>
+			<div class="col-md-4 mb-3">
+				<label for="qMode" class="form-label">Mode</label>
+				<select id="qMode" class="form-select" {{ ro }}>
+					<option value="snapshot" {% if not query or query.mode == 'snapshot' %}selected{% endif %}>snapshot</option>
+					<option value="diff" {% if query and query.mode == 'diff' %}selected{% endif %}>diff</option>
+				</select>
+				<div class="form-text">snapshot sends every row each run; diff sends only the rows added or removed.</div>
+			</div>
+			<div class="col-md-4 mb-3">
+				<label for="qMaxRows" class="form-label">Max rows</label>
+				<input type="number" class="form-control" id="qMaxRows" min="1" value="{{ query.max_rows if query else 5000 }}" {{ ro }}>
+			</div>
+		</div>
+
+		<div class="mb-3">
+			<label for="qIgnore" class="form-label">Ignore columns <span class="text-muted">(comma separated)</span></label>
+			<input type="text" class="form-control" id="qIgnore" placeholder="uptime, pid"
+			       value="{{ (query.ignore_columns if query else []) | join(', ') }}" {{ ro }}>
+			<div class="form-text">Columns that change on their own are left out of the row hash, so they do not look like changes.</div>
+		</div>
+
+		<div class="form-check mb-3">
+			<input class="form-check-input" type="checkbox" id="qEnabled" {% if not query or query.enabled %}checked{% endif %} {{ ro }}>
+			<label class="form-check-label" for="qEnabled">Enabled</label>
+		</div>
+
+		{% if query and can_edit %}
+		<div class="alert alert-info py-2 small">
+			Changing the SQL, ignored columns or mode raises the version (now {{ query.version }}), which makes every client send a full result again.
+		</div>
+		{% endif %}
+
+		<div class="text-danger mb-3" id="queryError" role="alert"></div>
+
+		<div class="d-flex gap-2">
+			{% if can_edit %}<button type="button" class="btn btn-primary" id="querySave">Save</button>{% endif %}
+			<a class="btn btn-secondary" id="queryCancel" href="{{ url_for('osquery.queriesPage') }}?pack={{ pack_id }}">{{ 'Cancel' if can_edit else 'Back' }}</a>
+		</div>
+	</form>
+{% endblock %}
+
+{% block javascript %}
+	{{ super() }}
+	<script src="{{ url_for('static', filename='static_components/macpatch/mp.js') }}"></script>
+	<script>
+	(function () {
+		var queryId = {{ (query.id if query else none) | tojson }};
+		var back = document.getElementById('queryCancel').getAttribute('href');
+		var save = document.getElementById('querySave');
+		if (!save) return;
+
+		function $(id) { return document.getElementById(id); }
+		save.addEventListener('click', function () {
+			var body = {
+				name: $('qName').value.trim(),
+				sql: $('qSql').value,
+				interval: parseInt($('qInterval').value, 10),
+				mode: $('qMode').value,
+				max_rows: parseInt($('qMaxRows').value, 10),
+				ignore_columns: $('qIgnore').value.split(',').map(function (s) { return s.trim(); }).filter(Boolean),
+				enabled: $('qEnabled').checked
+			};
+			$('queryError').textContent = '';
+			save.disabled = true;
+			var req = queryId
+				? MPHttp.sendJSONAs('PUT', '/osquery/queries/' + queryId, body)
+				: MPHttp.sendJSON('/osquery/packs/' + $('qPack').value + '/queries', body);
+			req.then(function () {
+				window.location.href = queryId ? back : '/osquery/queries?pack=' + encodeURIComponent($('qPack').value);
+			}).catch(function (err) {
+				$('queryError').textContent = MPHttp.errorMessage(err);
+				save.disabled = false;
+			});
+		});
+	}());
+	</script>
+{% endblock %}

@@ -191,3 +191,40 @@ def test_pages_render_and_nav_entry(admin, plain):
 def test_groups_for_assignment_page_come_from_the_database(admin):
     html = admin.get('/osquery/query-packs').get_data(as_text=True)
     assert '"id": "G1"' in html and '"name": "One"' in html
+
+
+def test_query_pages_are_full_pages(admin, plain):
+    qid = mkquery(admin, ignore_columns=['path']).get_json()['id']
+    # new: admin only
+    assert plain.get('/osquery/queries/new').status_code == 403
+    html = admin.get('/osquery/queries/new?pack=1').get_data(as_text=True)
+    assert 'id="querySave"' in html and 'id="qPack"' in html and 'id="queryModal"' not in html
+    assert '<option value="1" selected>' in html
+    # edit: filled in, pack locked, version shown
+    html = admin.get('/osquery/queries/%d/edit' % qid).get_data(as_text=True)
+    assert 'value="apps"' in html and 'value="path"' in html and '(version 1)' in html
+    assert '<select id="qPack" class="form-select" disabled>' in html
+    assert 'id="querySave"' in html
+    # non-admin sees it read-only: no save button, inputs disabled
+    html = plain.get('/osquery/queries/%d/edit' % qid).get_data(as_text=True)
+    assert 'id="querySave"' not in html and 'id="qSql"' in html and 'disabled' in html and '>Back<' in html
+    assert admin.get('/osquery/queries/9999/edit').status_code == 404
+
+
+def test_query_edit_page_escapes_the_sql(admin):
+    qid = mkquery(admin, name='x', sql="SELECT name FROM apps WHERE name = '</textarea><script>alert(1)</script>'").get_json()['id']
+    html = admin.get('/osquery/queries/%d/edit' % qid).get_data(as_text=True)
+    assert '</textarea><script>alert(1)' not in html and '&lt;/textarea&gt;' in html
+
+
+def test_queries_list_page_has_no_modal(admin):
+    html = admin.get('/osquery/queries').get_data(as_text=True)
+    assert 'id="queryModal"' not in html and '/osquery/queries/new' in html
+
+
+def test_open_dialog_css_only_targets_a_showing_dialog():
+    """body.modal-open is set while ANY dialog is open. A rule on plain `.modal` there makes the hidden shared
+    #modalDialog a full-screen layer over a page's own dialog, which then cannot be clicked."""
+    css = (CONSOLE / 'mpconsole/static/css/mp.css').read_text()
+    assert 'body.modal-open .modal.show {' in css
+    assert 'body.modal-open .modal {' not in css and 'body.modal-open .modal .modal-dialog' not in css

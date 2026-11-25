@@ -43,13 +43,16 @@
   overflow-y: auto;
 }
 
-body.modal-open .modal {
+/* Only a dialog that is showing: Bootstrap puts modal-open on <body> while ANY dialog is open, and without
+   .show this forced every hidden dialog (the shared #modalDialog included) to a full-screen layer that sat
+   over, and swallowed the clicks of, a second dialog on the page. */
+body.modal-open .modal.show {
 	display: flex !important;
 	align-items: center;
 	justify-content: center;
 }
 
-body.modal-open .modal .modal-dialog {
+body.modal-open .modal.show .modal-dialog {
 	margin: 0 auto;
 	align-items: center;
 	justify-content: center;
