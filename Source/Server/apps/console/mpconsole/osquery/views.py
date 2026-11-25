@@ -9,6 +9,7 @@ Query editor (admin right or local admin)
     PUT    /osquery/packs/<id>                  {name, enabled}
     DELETE /osquery/packs/<id>                  (the queries stay in the library)
     PUT    /osquery/packs/<id>/groups           {group_ids: [..]}
+    GET/PUT /osquery/group/<group_id>/packs     what ONE client group runs {pack_ids: [..], query_ids: [..]}; owner, group admin or admin
     PUT    /osquery/packs/<id>/queries          {query_ids: [..]}   which queries the pack holds
     POST   /osquery/queries                     {name, sql, interval, mode, ignore_columns, max_rows, enabled}
     PUT    /osquery/queries/<id>                same fields, all optional; `version` goes up when `sql`,
@@ -29,9 +30,9 @@ from sqlalchemy import desc, select
 from . import osquery
 from mpconsole.app import db
 from mpconsole.app_decorators import login_required
-from mpconsole.model import (InvClientCaps, InvCurrent, InvHistory, InvPackAssignment, InvPackQuery, InvQuery,
+from mpconsole.model import (InvClientCaps, InvCurrent, InvGroupQuery, InvHistory, InvPackAssignment, InvPackQuery, InvQuery,
 							 InvQueryPack, InvState, MpClient, MpClientGroups)
-from mpconsole.modes import adminRole, localAdmin
+from mpconsole.modes import adminRole, groupAdminRights, localAdmin
 from mpconsole import osq_core as core
 
 NAME = re.compile(r'^[A-Za-z0-9_.-]{1,64}$')
@@ -44,8 +45,8 @@ def _admin():
 	return adminRole() or localAdmin()
 
 
-def _forbidden():
-	return jsonify(errormsg='Administrator access is required.'), 403
+def _forbidden(msg='Administrator access is required.'):
+	return jsonify(errormsg=msg), 403
 
 
 def _bad(msg, code=400):
@@ -233,6 +234,87 @@ def packGroups(pack_id):
 	return jsonify(result='ok')
 
 
+# --------------------------------------------------------------------------- packs of a client group
+
+@osquery.route('/group/<string:group_id>/packs', methods=['GET'])
+@login_required
+def groupPacks(group_id):
+	"""What a client group runs: the default pack (always), the packs assigned to the group, and the single
+	queries assigned straight to it. Also the packs and queries that could be added."""
+	group = MpClientGroups.query.filter(MpClientGroups.group_id == group_id).first()
+	if group is None:
+		return _bad('Client group not found.', 404)
+	chosen = {a.pack_id for a in InvPackAssignment.query.filter(InvPackAssignment.group_id == group_id).all()}
+	direct = {g.query_id for g in InvGroupQuery.query.filter(InvGroupQuery.group_id == group_id).all()}
+	counts, by_pack = {}, {}
+	for l in InvPackQuery.query.all():
+		counts[l.pack_id] = counts.get(l.pack_id, 0) + 1
+		by_pack.setdefault(l.query_id, []).append(l.pack_id)
+	packs = InvQueryPack.query.order_by(InvQueryPack.name).all()
+	names = {p.id: p.name for p in packs}
+	default_ids = {p.id for p in packs if p.name == 'default'}
+	return jsonify(
+		group={'group_id': group.group_id, 'group_name': group.group_name},
+		can_edit=bool(groupAdminRights(group_id)),
+		packs=[{'id': p.id, 'name': p.name, 'enabled': bool(p.enabled), 'default': p.name == 'default',
+				'assigned': p.name == 'default' or p.id in chosen, 'queries': counts.get(p.id, 0)} for p in packs],
+		queries=[{'id': q.id, 'name': q.name, 'sql': q.sql, 'interval': q.interval, 'mode': q.mode, 'enabled': bool(q.enabled),
+				  'assigned': q.id in direct,
+				  'in_default': any(i in default_ids for i in by_pack.get(q.id, [])),
+				  'in_packs': sorted(names[i] for i in by_pack.get(q.id, []) if i in names)}
+				 for q in InvQuery.query.order_by(InvQuery.name).all()])
+
+
+@osquery.route('/group/<string:group_id>/packs', methods=['PUT'])
+@login_required
+def groupPacksSave(group_id):
+	"""Set what one client group runs. `pack_ids` and/or `query_ids`: a list that is present replaces that part,
+	one that is missing leaves it alone. The default pack is not stored: every client gets it."""
+	if MpClientGroups.query.filter(MpClientGroups.group_id == group_id).first() is None:
+		return _bad('Client group not found.', 404)
+	if not groupAdminRights(group_id):
+		return _forbidden('You do not have rights to this client group.')
+	body = request.get_json(silent=True) or {}
+	if 'pack_ids' not in body and 'query_ids' not in body:
+		return _bad('pack_ids or query_ids is required.')
+
+	def ids_of(key):
+		v = body.get(key)
+		if not isinstance(v, list) or not all(_int(i, 1, 2**31 - 1) for i in v):
+			return None, '%s must be a list of ids.' % key
+		return sorted(set(v)), None
+
+	pack_ids = query_ids = None
+	if 'pack_ids' in body:
+		pack_ids, err = ids_of('pack_ids')
+		if err:
+			return _bad(err)
+		rows = InvQueryPack.query.filter(InvQueryPack.id.in_(pack_ids)).all() if pack_ids else []
+		if len(rows) != len(pack_ids):
+			return _bad('Unknown query pack: %s' % ', '.join(str(i) for i in sorted(set(pack_ids) - {r.id for r in rows})))
+		pack_ids = [r.id for r in rows if r.name != 'default']
+	if 'query_ids' in body:
+		query_ids, err = ids_of('query_ids')
+		if err:
+			return _bad(err)
+		known = {i for (i,) in db.session.execute(select(InvQuery.id).where(InvQuery.id.in_(query_ids)))} if query_ids else set()
+		if set(query_ids) - known:
+			return _bad('Unknown query id: %s' % ', '.join(str(i) for i in sorted(set(query_ids) - known)))
+
+	if pack_ids is not None:
+		InvPackAssignment.query.filter(InvPackAssignment.group_id == group_id).delete()
+		for i in pack_ids:
+			db.session.add(InvPackAssignment(pack_id=i, group_id=group_id))
+		if pack_ids:
+			db.session.query(InvQueryPack).filter(InvQueryPack.id.in_(pack_ids)).update({'updated_at': datetime.now()}, synchronize_session=False)
+	if query_ids is not None:
+		InvGroupQuery.query.filter(InvGroupQuery.group_id == group_id).delete()
+		for i in query_ids:
+			db.session.add(InvGroupQuery(group_id=group_id, query_id=i))
+	db.session.commit()
+	return jsonify(result='ok')
+
+
 # --------------------------------------------------------------------------- pack contents
 
 @osquery.route('/packs/<int:pack_id>/queries', methods=['PUT'])
@@ -324,6 +406,7 @@ def queryDelete(query_id):
 		return _bad('Query not found.', 404)
 	_touch_packs_of(q.id)
 	InvPackQuery.query.filter(InvPackQuery.query_id == q.id).delete()
+	InvGroupQuery.query.filter(InvGroupQuery.query_id == q.id).delete()
 	db.session.delete(q)
 	db.session.commit()
 	return jsonify(result='ok')   # the API worker purges the rows of a query no pack has any more

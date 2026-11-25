@@ -22,7 +22,7 @@ def app():
     from mpapi.celery_app import init_celery
     init_celery(app)
     with app.app_context():
-        for t in (m.InvQueryPack, m.InvQuery, m.InvPackQuery, m.InvPackAssignment, m.InvClientCaps, m.InvState, m.InvCurrent,
+        for t in (m.InvQueryPack, m.InvQuery, m.InvPackQuery, m.InvPackAssignment, m.InvGroupQuery, m.InvClientCaps, m.InvState, m.InvCurrent,
                   m.InvHistory, m.InvStaging, m.MpClientGroupMembers):
             t.__table__.create(db.engine)
         svc.seed_default_pack()
@@ -222,6 +222,39 @@ def test_query_only_in_a_removed_pack_is_purged(app):
     db.session.execute(m.InvPackQuery.__table__.delete().where(m.InvPackQuery.query_id == apps.id))   # taken out of every pack
     db.session.commit()
     assert svc.purge_removed_queries() >= 3 and current() == set()
+
+
+def test_query_assigned_straight_to_a_group_reaches_its_clients_only(app):
+    svc.save_capabilities('C1', {'osquery_version': '5', 'tables': TABLES + ['processes']})
+    svc.save_capabilities('C2', {'osquery_version': '5', 'tables': TABLES + ['processes']})
+    procs = m.InvQuery(name='procs', sql='SELECT name FROM processes', interval=60, mode='snapshot')
+    db.session.add(procs); db.session.flush()                              # in the library, in no pack
+    db.session.add(m.MpClientGroupMembers(rid=1, group_id='G1', cuuid='C1'))
+    db.session.add(m.MpClientGroupMembers(rid=2, group_id='G2', cuuid='C2'))
+    db.session.commit()
+    assert 'procs' not in [q['name'] for q in svc.build_pack('C1')['queries']]
+    db.session.add(m.InvGroupQuery(group_id='G1', query_id=procs.id)); db.session.commit()
+    assert 'procs' in [q['name'] for q in svc.build_pack('C1')['queries']]          # group G1's client runs it
+    assert 'procs' not in [q['name'] for q in svc.build_pack('C2')['queries']]      # another group's client does not
+    # not served twice when a pack also holds it
+    sec = m.InvQueryPack(name='sec', enabled=1); db.session.add(sec); db.session.flush()
+    db.session.add_all([m.InvPackQuery(pack_id=sec.id, query_id=procs.id), m.InvPackAssignment(pack_id=sec.id, group_id='G1')])
+    db.session.commit()
+    assert [q['name'] for q in svc.build_pack('C1')['queries']].count('procs') == 1
+    # a disabled query is not served even when assigned
+    procs.enabled = 0; db.session.commit()
+    assert 'procs' not in [q['name'] for q in svc.build_pack('C1')['queries']]
+
+
+def test_group_assigned_query_keeps_its_rows_when_purging(app):
+    svc.save_capabilities('C1', {'osquery_version': '5', 'tables': TABLES})
+    stage(full())
+    apps = db.session.execute(select(m.InvQuery).where(m.InvQuery.name == 'apps')).scalar_one()
+    db.session.execute(m.InvPackQuery.__table__.delete())                          # out of every pack...
+    db.session.add(m.InvGroupQuery(group_id='G1', query_id=apps.id)); db.session.commit()
+    assert svc.purge_removed_queries() == 0 and current() == {'a', 'b'}            # ...but a group still has it
+    db.session.execute(m.InvGroupQuery.__table__.delete()); db.session.commit()
+    assert svc.purge_removed_queries() >= 3 and current() == set()                 # now nobody does
 
 
 def test_retention(app):

@@ -46,11 +46,12 @@ def app():
     app.register_blueprint(osquery, url_prefix='/osquery')
     app.jinja_env.globals['csrf_token'] = lambda: 'test-token'     # Flask-WTF provides it in the real app
     with app.app_context():
-        for t in (m.InvQueryPack, m.InvQuery, m.InvPackQuery, m.InvPackAssignment, m.InvClientCaps, m.InvState, m.InvCurrent,
-                  m.InvHistory, m.MpClientGroups, m.MpClient, m.AdmUsersInfo):
+        for t in (m.InvQueryPack, m.InvQuery, m.InvPackQuery, m.InvPackAssignment, m.InvGroupQuery, m.InvClientCaps, m.InvState, m.InvCurrent,
+                  m.InvHistory, m.MpClientGroups, m.MpClientGroupAdmins, m.MpClient, m.AdmUsersInfo):
             t.__table__.create(db.engine)
         db.session.add(m.InvQueryPack(id=1, name='default', enabled=1))
-        db.session.add(m.MpClientGroups(rid=1, group_id='G1', group_name='One'))
+        db.session.add(m.MpClientGroups(rid=1, group_id='G1', group_name='One', group_owner='plain'))
+        db.session.add(m.MpClientGroups(rid=2, group_id='G2', group_name='Two', group_owner='someone-else'))
         db.session.add(m.AdmUsersInfo(rid=1, user_id='root', user_type=0, enabled=1, admin=1))
         db.session.add(m.AdmUsersInfo(rid=2, user_id='plain', user_type=1, enabled=1, admin=0))
         db.session.commit()
@@ -338,3 +339,113 @@ def test_migration_converts_the_first_layout_where_a_query_belonged_to_a_pack():
         before = _library(sa, conn)
         run(conn)
         assert _library(sa, conn) == before
+
+
+# ------------------------------------------------------------------ packs chosen on a client group
+def _pack(admin, name='sec'):
+    return admin.post('/osquery/packs', json={'name': name}).get_json()['id']
+
+
+def test_group_packs_list_shows_default_as_always_on(admin, plain):
+    pid = _pack(admin)
+    admin.put('/osquery/packs/%d/groups' % pid, json={'group_ids': ['G1']})
+    r = plain.get('/osquery/group/G1/packs').get_json()                     # plain owns G1
+    by = {p['name']: p for p in r['packs']}
+    assert r['can_edit'] is True and r['group']['group_name'] == 'One'
+    assert by['default']['default'] and by['default']['assigned']
+    assert by['sec']['assigned'] and not by['sec']['default']
+    other = plain.get('/osquery/group/G2/packs').get_json()                 # plain does not own G2
+    assert other['can_edit'] is False and not {p['name']: p for p in other['packs']}['sec']['assigned']
+    assert plain.get('/osquery/group/nope/packs').status_code == 404
+
+
+def test_group_owner_can_set_their_groups_packs_but_not_others(admin, plain):
+    a, b = _pack(admin, 'a'), _pack(admin, 'b')
+    # owner of G1, not an admin
+    assert plain.put('/osquery/group/G1/packs', json={'pack_ids': [a, b]}).status_code == 200
+    assert {x.pack_id for x in m.InvPackAssignment.query.filter_by(group_id='G1')} == {a, b}
+    # replaces, does not add
+    assert plain.put('/osquery/group/G1/packs', json={'pack_ids': [b]}).status_code == 200
+    assert {x.pack_id for x in m.InvPackAssignment.query.filter_by(group_id='G1')} == {b}
+    # not theirs
+    r = plain.put('/osquery/group/G2/packs', json={'pack_ids': [a]})
+    assert r.status_code == 403 and 'rights' in r.get_json()['errormsg']
+    assert m.InvPackAssignment.query.filter_by(group_id='G2').count() == 0
+    # an admin can set any group
+    assert admin.put('/osquery/group/G2/packs', json={'pack_ids': [a]}).status_code == 200
+    # a group admin (not owner) can too
+    db.session.add(m.MpClientGroupAdmins(rid=1, group_id='G2', group_admin='plain')); db.session.commit()
+    assert plain.put('/osquery/group/G2/packs', json={'pack_ids': [b]}).status_code == 200
+
+
+def test_default_pack_is_never_stored_and_input_is_checked(admin):
+    a = _pack(admin)
+    assert admin.put('/osquery/group/G1/packs', json={'pack_ids': [1, a]}).status_code == 200       # 1 is the default pack
+    assert {x.pack_id for x in m.InvPackAssignment.query.filter_by(group_id='G1')} == {a}
+    for bad in ({'pack_ids': [9999]}, {'pack_ids': ['x']}, {'pack_ids': True}, {'pack_ids': [0]}, {}):
+        assert admin.put('/osquery/group/G1/packs', json=bad).status_code == 400, bad
+    assert admin.put('/osquery/group/nope/packs', json={'pack_ids': []}).status_code == 404
+    assert m.InvPackAssignment.query.filter_by(group_id='G1').count() == 1                          # failed calls changed nothing
+    assert admin.put('/osquery/group/G1/packs', json={'pack_ids': []}).status_code == 200            # can clear them
+    assert m.InvPackAssignment.query.filter_by(group_id='G1').count() == 0
+
+
+def test_group_packs_need_login(app):
+    assert app.test_client().get('/osquery/group/G1/packs').status_code in (401, 302, 403)
+
+
+def test_group_gets_single_queries_as_well_as_packs(admin, plain):
+    a = mkquery(admin).get_json()['id']
+    b = mkquery(admin, name='procs', sql='SELECT name FROM processes').get_json()['id']
+    admin.put('/osquery/packs/1/queries', json={'query_ids': [a]})                    # apps is in the default pack
+    # the owner of G1 (not an admin) picks a single query for their group
+    assert plain.put('/osquery/group/G1/packs', json={'query_ids': [a, b]}).status_code == 200
+    r = plain.get('/osquery/group/G1/packs').get_json()
+    qs = {q['name']: q for q in r['queries']}
+    assert qs['procs']['assigned'] and qs['apps']['assigned'] and qs['apps']['in_default'] and not qs['procs']['in_default']
+    assert qs['procs']['in_packs'] == [] and qs['apps']['in_packs'] == ['default']
+    # packs and queries are saved separately: leaving one out leaves it alone
+    pid = _pack(admin)
+    assert plain.put('/osquery/group/G1/packs', json={'pack_ids': [pid]}).status_code == 200
+    r = plain.get('/osquery/group/G1/packs').get_json()
+    assert {q['name'] for q in r['queries'] if q['assigned']} == {'apps', 'procs'}      # queries untouched
+    assert [p['name'] for p in r['packs'] if p['assigned'] and not p['default']] == ['sec']
+    assert plain.put('/osquery/group/G1/packs', json={'query_ids': []}).status_code == 200
+    r = plain.get('/osquery/group/G1/packs').get_json()
+    assert not any(q['assigned'] for q in r['queries']) and [p['name'] for p in r['packs'] if p['assigned'] and not p['default']] == ['sec']
+    # not their group
+    assert plain.put('/osquery/group/G2/packs', json={'query_ids': [a]}).status_code == 403
+    assert m.InvGroupQuery.query.filter_by(group_id='G2').count() == 0
+    # input checks
+    for bad in ({'query_ids': [9999]}, {'query_ids': ['x']}, {'query_ids': True}, {'query_ids': [0]}):
+        assert admin.put('/osquery/group/G1/packs', json=bad).status_code == 400, bad
+
+
+def test_deleting_a_query_removes_it_from_groups(admin):
+    a = mkquery(admin).get_json()['id']
+    admin.put('/osquery/group/G1/packs', json={'query_ids': [a]})
+    assert m.InvGroupQuery.query.filter_by(group_id='G1').count() == 1
+    assert admin.delete('/osquery/queries/%d' % a).status_code == 200
+    assert m.InvGroupQuery.query.filter_by(group_id='G1').count() == 0
+
+
+def test_page_ids_do_not_collide_with_the_sidebar():
+    """Bootstrap finds a tab pane with document.querySelector('#id'), which returns the FIRST element with that id.
+    A pane that reuses a sidebar id (base.html has ids like 'inventory', 'reports') silently never opens."""
+    import re
+    base = (CONSOLE / 'mpconsole/templates/base.html').read_text()
+    base_ids = set(re.findall(r'\bid="([A-Za-z][\w-]*)"', base))
+    for name in ('clients/client_group.html', 'osquery/packs.html', 'osquery/queries.html', 'osquery/query_edit.html'):
+        page = (CONSOLE / 'mpconsole/templates' / name).read_text()
+        ids = re.findall(r'\bid="([A-Za-z][\w-]*)"', page)
+        clash = sorted(set(ids) & base_ids)
+        assert not clash, '%s reuses ids from base.html: %s' % (name, clash)
+        dup = sorted({i for i in ids if ids.count(i) > 1})
+        assert not dup or name == 'clients/client_group.html', '%s repeats ids: %s' % (name, dup)
+
+
+def test_client_group_page_has_the_inventory_tab_between_software_and_users():
+    html = (CONSOLE / 'mpconsole/templates/clients/client_group.html').read_text()
+    order = [html.index(x) for x in ('href="#reqSoftware"', 'href="#groupInventory"', 'href="#users"')]
+    assert order == sorted(order)
+    assert 'id="groupInventory"' in html and 'selectedTab == 6' in html

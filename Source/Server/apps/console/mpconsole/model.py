@@ -1460,6 +1460,13 @@ class InvPackAssignment(CommonBase):
 	pack_id   = Column(Integer, ForeignKey('inv_query_pack.id', ondelete='CASCADE'), primary_key=True)
 	group_id  = Column(String(64), primary_key=True)
 
+# inv_group_query: a single library query assigned straight to a client group (without a pack)
+class InvGroupQuery(CommonBase):
+	__tablename__ = 'inv_group_query'
+
+	group_id  = Column(String(64), primary_key=True)
+	query_id  = Column(Integer, ForeignKey('inv_query.id', ondelete='CASCADE'), primary_key=True)
+
 # inv_client_caps: osquery version and tables the client's library has
 class InvClientCaps(CommonBase):
 	__tablename__ = 'inv_client_caps'

@@ -22,6 +22,7 @@ Client Group - {{group_name}}
 		<li class="nav-item"><a class="nav-link {% if selectedTab == 2 %}active{% endif %}" href="#settings" data-bs-toggle="tab">Agent Settings</a></li>
 		<li class="nav-item"><a class="nav-link {% if selectedTab == 3 %}active{% endif %}" href="#tasks" data-bs-toggle="tab">Agent Tasks</a></li>
         <li class="nav-item"><a class="nav-link {% if selectedTab == 5 %}active{% endif %}" href="#reqSoftware" data-bs-toggle="tab">Software</a></li>
+		<li class="nav-item"><a class="nav-link {% if selectedTab == 6 %}active{% endif %}" href="#groupInventory" data-bs-toggle="tab">Inventory</a></li>
 		<li class="nav-item"><a class="nav-link {% if selectedTab == 7 %}active{% endif %}" href="#users" data-bs-toggle="tab">Users</a></li>
 		{% endif %}
 	</ul>
@@ -239,6 +240,26 @@ Client Group - {{group_name}}
                 </div>
 		    </div>
         </div>
+		<div class="tab-pane fade {% if selectedTab == 6 %}show active{% endif %}" id="groupInventory">
+			<br>
+			<p class="small text-muted">
+				Clients in this group run the osquery queries chosen here, in addition to the <b>default</b> pack that every client gets.
+				Packs and queries are created under Inventory in the sidebar.
+			</p>
+			<div class="text-danger small mb-2" id="invError"></div>
+			<div class="row">
+				<div class="col-lg-5 mb-3">
+					<h6>Query Packs</h6>
+					<div id="invPacks" class="border rounded p-2" style="max-height: 55vh; overflow: auto;">Loading...</div>
+				</div>
+				<div class="col-lg-7 mb-3">
+					<h6>Single Queries <span class="text-muted small">(added to this group only, without a pack)</span></h6>
+					<div id="invQueries" class="border rounded p-2" style="max-height: 55vh; overflow: auto;">Loading...</div>
+				</div>
+			</div>
+			<button type="button" class="btn btn-primary" id="invSave" style="display:none">Save</button>
+			<span class="text-success small ms-2" id="invSaved"></span>
+		</div>
         <div class="tab-pane fade {% if selectedTab == 7 %}show active{% endif %}" id="users">
 			<div id="toolbarUsers">
 				<button id="addButton" type="button" class="btn btn-default"><i class="fa fa-plus"></i></button>
@@ -644,5 +665,79 @@ Client Group - {{group_name}}
 			});
 		});
 	});
+	</script>
+
+	<script>
+	(function () {
+		var groupId = {{ group_id | tojson }};
+		var loaded = false;
+		function el(id) { return document.getElementById(id); }
+
+		function row(kind, item, canEdit) {
+			var div = document.createElement('div');
+			div.className = 'form-check';
+			var cb = document.createElement('input');
+			cb.type = 'checkbox'; cb.className = 'form-check-input'; cb.value = item.id; cb.id = 'inv_' + kind + '_' + item.id;
+			cb.dataset.kind = kind;
+			cb.checked = !!item.assigned;
+			// the default pack is always on; a query that the default pack already runs adds nothing when chosen
+			cb.disabled = !canEdit || !!item.default;
+			var lb = document.createElement('label');
+			lb.className = 'form-check-label'; lb.htmlFor = cb.id;
+			var nm = document.createElement('b'); nm.textContent = item.name;
+			var info = document.createElement('span'); info.className = 'text-muted small';
+			var bits = [];
+			if (kind === 'pack') {
+				bits.push(item.queries + (item.queries === 1 ? ' query' : ' queries'));
+				if (item.default) bits.push('all clients');
+			} else {
+				bits.push(item.mode + ', every ' + item.interval + 's');
+				if (item.in_default) bits.push('already in the default pack');
+				else if (item.in_packs.length) bits.push('in: ' + item.in_packs.join(', '));
+			}
+			if (!item.enabled) bits.push('disabled');
+			info.textContent = '  ' + bits.join(', ');
+			lb.appendChild(nm); lb.appendChild(info);
+			div.appendChild(cb); div.appendChild(lb);
+			return div;
+		}
+
+		function fill(box, kind, items, canEdit, none) {
+			box.textContent = '';
+			if (!items.length) { box.textContent = none; return; }
+			items.forEach(function (it) { box.appendChild(row(kind, it, canEdit)); });
+		}
+
+		function load() {
+			return MPHttp.getJSON('/osquery/group/' + encodeURIComponent(groupId) + '/packs').then(function (r) {
+				fill(el('invPacks'), 'pack', r.packs, r.can_edit, 'There are no query packs.');
+				fill(el('invQueries'), 'query', r.queries, r.can_edit, 'There are no queries yet.');
+				el('invSave').style.display = r.can_edit ? '' : 'none';
+				loaded = true;
+			}).catch(function (err) { el('invError').textContent = MPHttp.errorMessage(err); });
+		}
+
+		function checked(kind) {
+			return Array.prototype.map.call(document.querySelectorAll('#groupInventory input[data-kind="' + kind + '"]:checked:not(:disabled)'),
+				function (c) { return Number(c.value); });
+		}
+
+		el('invSave').addEventListener('click', function () {
+			el('invError').textContent = ''; el('invSaved').textContent = '';
+			var btn = el('invSave'); btn.disabled = true;
+			MPHttp.sendJSONAs('PUT', '/osquery/group/' + encodeURIComponent(groupId) + '/packs',
+				{ pack_ids: checked('pack'), query_ids: checked('query') })
+				.then(function () { el('invSaved').textContent = 'Saved.'; setTimeout(function () { el('invSaved').textContent = ''; }, 3000); })
+				.catch(function (err) { el('invError').textContent = MPHttp.errorMessage(err); })
+				.then(function () { btn.disabled = false; });
+		});
+
+		// load when the tab is first shown (or at once when the page opens on it)
+		var link = document.querySelector('a[href="#groupInventory"]');
+		if (link) {
+			link.addEventListener('shown.bs.tab', function () { if (!loaded) load(); });
+			if (link.classList.contains('active')) load();
+		}
+	}());
 	</script>
 {% endblock %}

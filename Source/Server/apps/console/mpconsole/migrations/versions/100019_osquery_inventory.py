@@ -25,7 +25,7 @@ DEFAULT_QUERIES = [
     ('apps', 'SELECT name, bundle_identifier, bundle_short_version, path FROM apps;', 'diff'),
 ]
 
-ALL_TABLES = ('inv_query_pack', 'inv_query', 'inv_pack_query', 'inv_pack_assignment', 'inv_client_caps',
+ALL_TABLES = ('inv_query_pack', 'inv_query', 'inv_pack_query', 'inv_pack_assignment', 'inv_group_query', 'inv_client_caps',
               'inv_state', 'inv_current', 'inv_history', 'inv_staging')
 
 
@@ -68,6 +68,12 @@ def _create_pack_assignment():
     op.create_table('inv_pack_assignment',
         sa.Column('pack_id', sa.Integer(), sa.ForeignKey('inv_query_pack.id', ondelete='CASCADE'), primary_key=True),
         sa.Column('group_id', sa.String(64), primary_key=True))
+
+
+def _create_group_query():
+    op.create_table('inv_group_query',
+        sa.Column('group_id', sa.String(64), primary_key=True),
+        sa.Column('query_id', sa.Integer(), sa.ForeignKey('inv_query.id', ondelete='CASCADE'), primary_key=True))
 
 
 def _create_client_caps():
@@ -126,7 +132,7 @@ def _create_staging():
 
 CREATORS = {
     'inv_query_pack': _create_query_pack, 'inv_query': _create_query, 'inv_pack_query': _create_pack_query,
-    'inv_pack_assignment': _create_pack_assignment, 'inv_client_caps': _create_client_caps, 'inv_state': _create_state,
+    'inv_pack_assignment': _create_pack_assignment, 'inv_group_query': _create_group_query, 'inv_client_caps': _create_client_caps, 'inv_state': _create_state,
     'inv_current': _create_current, 'inv_history': _create_history, 'inv_staging': _create_staging,
 }
 

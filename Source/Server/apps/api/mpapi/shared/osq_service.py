@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import delete, func, select, update
 
 from mpapi.extensions import db
-from mpapi.model import (InvClientCaps, InvCurrent, InvHistory, InvPackAssignment, InvPackQuery, InvQuery, InvQueryPack,
+from mpapi.model import (InvClientCaps, InvCurrent, InvGroupQuery, InvHistory, InvPackAssignment, InvPackQuery, InvQuery, InvQueryPack,
 						 InvStaging, InvState, MpClientGroupMembers)
 from mpapi.mplogger import log_Error, log_Info, log_Warn
 from mpapi.shared import osq_core as core
@@ -28,25 +28,32 @@ def _now():
 # --------------------------------------------------------------------------- pack
 
 def effective_queries(client_id):
-	"""Enabled queries for a client: those in the default pack plus those in the packs assigned to its
-	client groups (disabled packs are skipped). Query names are unique, so a query in two packs is one
-	query. Returns {name: InvQuery}."""
+	"""Enabled queries for a client: those in the default pack, those in the packs assigned to its client
+	groups (disabled packs are skipped), and the queries assigned straight to its groups. Query names are
+	unique, so a query reached twice is one query. Returns {name: InvQuery}."""
 	group_ids = [g for (g,) in db.session.execute(
 		select(MpClientGroupMembers.group_id).where(MpClientGroupMembers.cuuid == client_id))]
-	assigned = []
+	assigned, direct = [], []
 	if group_ids:
 		assigned = [p for (p,) in db.session.execute(
 			select(InvPackAssignment.pack_id).where(InvPackAssignment.group_id.in_(group_ids)))]
+		direct = [q for (q,) in db.session.execute(
+			select(InvGroupQuery.query_id).where(InvGroupQuery.group_id.in_(group_ids)))]
 
 	packs = db.session.execute(select(InvQueryPack).where(InvQueryPack.enabled == 1)).scalars().all()
 	live = {p.id for p in packs}
 	chosen = {p.id for p in packs if p.name == DEFAULT_PACK} | (set(assigned) & live)
-	if not chosen:
-		return {}
-	rows = db.session.execute(select(InvQuery).join(InvPackQuery, InvPackQuery.query_id == InvQuery.id)
-							  .where(InvPackQuery.pack_id.in_(chosen), InvQuery.enabled == 1)
-							  .order_by(InvQuery.name)).scalars().all()
-	return {q.name: q for q in rows}
+	out = {}
+	if chosen:
+		for q in db.session.execute(select(InvQuery).join(InvPackQuery, InvPackQuery.query_id == InvQuery.id)
+									.where(InvPackQuery.pack_id.in_(chosen), InvQuery.enabled == 1)
+									.order_by(InvQuery.name)).scalars():
+			out[q.name] = q
+	if direct:
+		for q in db.session.execute(select(InvQuery).where(InvQuery.id.in_(set(direct)), InvQuery.enabled == 1)
+									.order_by(InvQuery.name)).scalars():
+			out[q.name] = q
+	return out
 
 
 def query_dict(q):
@@ -304,12 +311,15 @@ def _process_row(row):
 # --------------------------------------------------------------------------- housekeeping
 
 def purge_removed_queries():
-	"""Drop rows and state of queries that no enabled pack has any more (deleted, disabled, or in no
-	enabled pack). Returns rows removed."""
-	live = {n for (n,) in db.session.execute(
+	"""Drop rows and state of queries nobody can run any more: deleted, disabled, or in no enabled pack and
+	assigned to no group. Returns rows removed."""
+	via_pack = {n for (n,) in db.session.execute(
 		select(InvQuery.name).join(InvPackQuery, InvPackQuery.query_id == InvQuery.id)
 		.join(InvQueryPack, InvQueryPack.id == InvPackQuery.pack_id)
 		.where(InvQuery.enabled == 1, InvQueryPack.enabled == 1))}
+	via_group = {n for (n,) in db.session.execute(
+		select(InvQuery.name).join(InvGroupQuery, InvGroupQuery.query_id == InvQuery.id).where(InvQuery.enabled == 1))}
+	live = via_pack | via_group
 	total = 0
 	for table in (InvCurrent, InvState):
 		names = {n for (n,) in db.session.execute(select(table.query_name).distinct())}
