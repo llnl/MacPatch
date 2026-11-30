@@ -784,6 +784,94 @@ static const void *kMPHTTPRequestStateQueueKey = &kMPHTTPRequestStateQueueKey;
 	return result;
 }
 
+- (NSInteger)runSyncRequestWithMethod:(NSString *)method
+                              urlPath:(NSString *)urlPath
+                                 body:(NSData *)body
+                              headers:(NSDictionary<NSString *, NSString *> *)headers
+                           signedData:(NSString *)signedData
+                      responseHeaders:(NSDictionary **)responseHeaders
+                         responseData:(NSData **)responseData
+{
+    __block NSArray *servers = nil;
+    if (dispatch_get_specific(kMPHTTPRequestStateQueueKey)) {
+        servers = [self.serverArray copy];
+    } else {
+        dispatch_sync(self.stateQueue, ^{
+            servers = [self.serverArray copy];
+        });
+    }
+
+    NSInteger status = 9999;
+    if (responseHeaders) *responseHeaders = nil;
+    if (responseData) *responseData = nil;
+
+    for (Server *server in servers)
+    {
+        BOOL allowSelfSigned = (server.allowSelfSigned == 1);
+        if (dispatch_get_specific(kMPHTTPRequestStateQueueKey)) {
+            self.allowSelfSignedCert = allowSelfSigned;
+        } else {
+            dispatch_sync(self.stateQueue, ^{
+                self.allowSelfSignedCert = allowSelfSigned;
+            });
+        }
+
+        NSString *urlStr = [NSString stringWithFormat:@"%@://%@:%d%@", server.usessl ? @"https":@"http", server.host, (int)server.port, urlPath];
+        NSURL *url = [NSURL URLWithString:urlStr];
+        if (!url) {
+            LogError(@"[runSyncRequest] Invalid URL: %@", urlStr);
+            continue;
+        }
+
+        NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+        request.HTTPMethod = method;
+        [request setValue:@"MacPatch" forHTTPHeaderField:@"X-Agent-ID"];
+        [request setValue:settings.clientVer forHTTPHeaderField:@"X-Agent-VER"];
+        if (body) [request setHTTPBody:body];
+        [headers enumerateKeysAndObjectsUsingBlock:^(NSString *k, NSString *v, BOOL *stop) {
+            [request setValue:v forHTTPHeaderField:k];
+        }];
+
+        NSString *ts = [NSString stringWithFormat:@"%lld", (long long)[[NSDate date] timeIntervalSince1970]];
+        NSString *sg = [self signWSRequest:(signedData ? signedData : [url path]) timeStamp:ts key:[self readClientKey]];
+        [request setValue:ts forHTTPHeaderField:@"X-API-TS"];
+        [request setValue:sg forHTTPHeaderField:@"X-API-Signature"];
+
+        NSURLSessionConfiguration *sessionConfig = [NSURLSessionConfiguration defaultSessionConfiguration];
+        sessionConfig.allowsCellularAccess = YES;
+        sessionConfig.timeoutIntervalForRequest = self.requestTimeout;
+        sessionConfig.timeoutIntervalForResource = self.resourceTimeout;
+        sessionConfig.HTTPMaximumConnectionsPerHost = 1;
+        NSURLSession *session = [NSURLSession sessionWithConfiguration:sessionConfig delegate:self delegateQueue:nil];
+
+        dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
+        __block NSInteger code = 9999;
+        __block NSDictionary *respHeaders = nil;
+        __block NSData *respData = nil;
+        NSURLSessionDataTask *task = [session dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *err) {
+            if (!err) {
+                NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
+                code = http.statusCode;
+                respHeaders = http.allHeaderFields;
+                respData = data;
+            } else {
+                LogError(@"Error: %@", err.localizedDescription);
+            }
+            dispatch_semaphore_signal(semaphore);
+        }];
+        [task resume];
+        dispatch_semaphore_wait(semaphore, DISPATCH_TIME_FOREVER);
+        [session finishTasksAndInvalidate];
+
+        status = code;
+        if (responseHeaders) *responseHeaders = respHeaders;
+        if (responseData) *responseData = respData;
+        if ((status >= 200 && status <= 210) || status == 304) break;
+    }
+
+    return status;
+}
+
 #pragma mark - Private Methdos
 - (MPWSResult *)syncronusGETWithURL:(NSString *)aURL body:(NSDictionary *)body
 {

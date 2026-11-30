@@ -30,6 +30,7 @@
 #import "MPSettings.h"
 #import "Software.h"
 #import "TaskScheduler.h"
+#import "OSQuery/InvOSQ/InvScheduler.h"
 #import <signal.h>
 
 @implementation CheckIn
@@ -58,6 +59,7 @@
 	{
 		[self updateGroupSettings:revsDict];
 		[self installRequiredSoftware:revsDict];
+		[[InvScheduler shared] requestPackRefresh];
 	}
 	
 	LogInfo(@"Running client check in completed.");

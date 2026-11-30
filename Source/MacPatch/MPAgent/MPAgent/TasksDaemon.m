@@ -28,6 +28,7 @@
 #import <Foundation/Foundation.h>
 #import "ScheduledTask.h"
 #import "TaskScheduler.h"
+#import "OSQuery/InvOSQ/InvScheduler.h"
 #import "MacPatch.h"
 
 @implementation TasksDaemon
@@ -48,6 +49,10 @@
     
     // Show loaded tasks
     [scheduler listAllTasks];
+
+    // osquery inventory, runs its own 60 second tick. Started here because osquery has to be
+    // started and shut down on the same (main) thread.
+    [[InvScheduler shared] start];
     
     // Signal handling via GCD dispatch sources (blocks are allowed here)
     __block TaskScheduler *blockScheduler = scheduler;
@@ -66,6 +71,7 @@
     setupSignal(SIGTERM, ^{
         NSLog(@"Received SIGTERM, shutting down gracefully...");
         [blockScheduler stopAllTasks];
+        [[InvScheduler shared] stop];
         exit(0);
     });
 
@@ -73,6 +79,7 @@
     setupSignal(SIGINT, ^{
         NSLog(@"Received SIGINT, shutting down gracefully...");
         [blockScheduler stopAllTasks];
+        [[InvScheduler shared] stop];
         exit(0);
     });
 

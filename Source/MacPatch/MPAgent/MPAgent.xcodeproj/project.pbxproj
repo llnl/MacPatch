@@ -742,7 +742,6 @@
 					ServiceManagement,
 					"-lEndpointSecurity",
 					"-lIOReport",
-					"-Wl,-U,_RDKAFKA_cJSON_InitHooks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = gov.llnl.MPAgent;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -841,7 +840,6 @@
 					ServiceManagement,
 					"-lEndpointSecurity",
 					"-lIOReport",
-					"-Wl,-U,_RDKAFKA_cJSON_InitHooks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = gov.llnl.MPAgent;
 				PRODUCT_NAME = "$(TARGET_NAME)";

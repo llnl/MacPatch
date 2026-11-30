@@ -60,6 +60,28 @@
 - (NSString *)runSyncFileDownloadFromServer:(NSString *)urlPath downloadDirectory:(NSString *)dlDir error:(NSError **)err;
 
 - (NSData *)dataForURLPath:(NSString *)aURLPath;
+
+/**
+ Raw synchronous request, used where the body is not a JSON dictionary or the response headers matter
+ (osquery inventory: gzip bodies, ETag / If-None-Match). Servers are tried in order until one answers 2xx or 304.
+ The signature uses an epoch time stamp, as the /api/v5 endpoints expect.
+
+ @param method GET or POST
+ @param urlPath URL path, server info will automatically be populated
+ @param body request body, nil if none
+ @param headers extra request headers, can be nil
+ @param signedData string the HMAC covers, nil signs the URL path
+ @param responseHeaders response headers of the last server tried
+ @param responseData response body of the last server tried
+ @return HTTP status code of the last server tried, 9999 when none could be reached
+ */
+- (NSInteger)runSyncRequestWithMethod:(NSString *)method
+                              urlPath:(NSString *)urlPath
+                                 body:(nullable NSData *)body
+                              headers:(nullable NSDictionary<NSString *, NSString *> *)headers
+                           signedData:(nullable NSString *)signedData
+                      responseHeaders:(NSDictionary * _Nullable * _Nullable)responseHeaders
+                         responseData:(NSData * _Nullable * _Nullable)responseData;
 @end
 
 

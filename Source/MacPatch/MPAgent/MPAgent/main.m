@@ -33,6 +33,7 @@
 #import "MPInv.h"
 #import "MPOSUpgrade.h"
 #import "TasksDaemon.h"
+#import "OSQuery/InvOSQ/InvScheduler.h"
 #import "MPProvision.h"
 #import "MPAgentUpdater.h"
 #import "Patching.h"
@@ -59,6 +60,7 @@ typedef NS_ENUM(NSInteger, CommandType) {
     CommandTypePatchUpdate,
     CommandTypeAgentUpdater,
     CommandTypeInventory,
+    CommandTypeOSQuery,
     CommandTypeClientID,
     CommandTypeVersion,
     CommandTypeRegister,
@@ -85,6 +87,7 @@ CommandType parseCommand(const char *cmd) {
     if (strcmp(cmd, "agentUpdater") == 0) return CommandTypeAgentUpdater;
     if (strcmp(cmd, "inventory") == 0) return CommandTypeInventory;
     if (strcmp(cmd, "inv") == 0) return CommandTypeInventory;
+    if (strcmp(cmd, "osq") == 0) return CommandTypeOSQuery;
     if (strcmp(cmd, "clientID") == 0) return CommandTypeClientID;
     if (strcmp(cmd, "-C") == 0) return CommandTypeClientID; // Legacy
     if (strcmp(cmd, "id") == 0) return CommandTypeClientID;
@@ -158,6 +161,12 @@ void printUsage(const char *progname) {
     fprintf(stderr, "     • MPServerList\n");
     fprintf(stderr, "     • Plugins\n");
     fprintf(stderr, "     • FirmwarePasswordInfo\n\n");
+    fprintf(stderr, "  osq           Run the osquery query packs assigned to this client\n");
+    fprintf(stderr, "    Options (one of --list, --all or --query is required):\n");
+    fprintf(stderr, "    -l, --list         List the queries in the pack\n");
+    fprintf(stderr, "    -a, --all          Run all queries\n");
+    fprintf(stderr, "    -q, --query NAME   Run only this query\n");
+    fprintf(stderr, "    -p, --print        Print the rows as JSON, do not upload\n\n");
     fprintf(stderr, "  fileVault    Check if file valut authrestart is set\n\n");
     fprintf(stderr, "  register     Register Agent With Server\n");
     fprintf(stderr, "    Options:\n");
@@ -224,6 +233,22 @@ int main (int argc, char * argv[])
             {0, 0, 0, 0}
         };
         
+        static struct option osquery_options[] = {
+            {"echo",    no_argument,        0, 'e'},
+            {"verbose", no_argument,        0, 'V'},
+            {"trace",   no_argument,        0, 'T'},
+            {"list",    no_argument,        0, 'l'},
+            {"all",     no_argument,        0, 'a'},
+            {"query",   required_argument,  0, 'q'},
+            {"print",   no_argument,        0, 'p'},
+            // not in the usage text on purpose
+            {"tables",  no_argument,        0, 1001},
+            {"table",   required_argument,  0, 1002},
+            {"schema",  no_argument,        0, 1003},
+            {"sql",     required_argument,  0, 1004},
+            {0, 0, 0, 0}
+        };
+
         static struct option register_options[] = {
             {"echo",    no_argument,        0,    'e'},
             {"verbose", no_argument,        0,    'V'},
@@ -276,6 +301,10 @@ int main (int argc, char * argv[])
                 short_opts = "Vet:T";
                 long_opts = inventory_options;
                 break;
+            case CommandTypeOSQuery:
+                short_opts = "Velaq:pT";
+                long_opts = osquery_options;
+                break;
             case CommandTypeClientID:
                 printf("%s\n",[[MPSystemInfo clientUUID] UTF8String]);
                 return 0;
@@ -323,6 +352,10 @@ int main (int argc, char * argv[])
         BOOL verbose = NO, debug = NO, echo = NO, trace = NO;
         BOOL daemon = NO, osmigrationstart=NO, osmigrationstop=NO;
         BOOL regStatus = NO, mandatory = NO, iload = NO;
+        BOOL osqPrint = NO, osqList = NO, osqAll = NO, osqTables = NO, osqSchema = NO;
+        NSString *osqTable = nil;
+        NSString *osqSQL = nil;
+        NSString *osqQuery = nil;
         NSString *invetoryType = @"all";
         NSString *regKey = @"999999999";
         NSString *osUpgradeLabel = nil;
@@ -340,6 +373,13 @@ int main (int argc, char * argv[])
                 case 'V': verbose = YES; break;
                 case 'e': echo = YES; break;
                 case 'T': trace = YES; break;
+                case 'a': osqAll = YES; break;
+                case 1001: osqTables = YES; break;
+                case 1002: osqTable = [NSString stringWithUTF8String:optarg]; break;
+                case 1003: osqSchema = YES; break;
+                case 1004: osqSQL = [NSString stringWithUTF8String:optarg]; break;
+                case 'q': osqQuery = [NSString stringWithUTF8String:optarg]; break;
+                case 'p': osqPrint = YES; break;
                 case 't': invetoryType = [NSString stringWithUTF8String:optarg]; break;
                 case 'k':
                     regKey = [NSString stringWithUTF8String:optarg];
@@ -347,7 +387,10 @@ int main (int argc, char * argv[])
                 case 's': regStatus = YES; break;
                 case 'b': osmigrationstart = YES; break;
                 case 'f': osmigrationstop = YES; break;
-                case 'l': osUpgradeLabel = [NSString stringWithUTF8String:optarg]; break;
+                case 'l':
+                    if (command == CommandTypeOSQuery) osqList = YES;
+                    else osUpgradeLabel = [NSString stringWithUTF8String:optarg];
+                    break;
                 case 'm': osUpgradeID = [NSString stringWithUTF8String:optarg]; break;
                 case 'd': daemon = YES; break;
                 case '?': return 1;
@@ -433,6 +476,28 @@ int main (int argc, char * argv[])
                     result = [inv collectInventoryDataForType:invetoryType];
                 }
                 return result;
+            } break;
+            case CommandTypeOSQuery: {
+                if (osqTables || osqTable || osqSQL || osqSchema) {
+                    if ((osqTables ? 1 : 0) + (osqTable ? 1 : 0) + (osqSQL ? 1 : 0) != 1 || osqList || osqAll || osqQuery
+                        || osqSchema != (osqTable != nil)) {
+                        fprintf(stderr, "Use one of --tables, --table NAME --schema or --sql \"SELECT ...\".\n");
+                        return 1;
+                    }
+                    if (osqTables) return [[InvScheduler shared] printTables];
+                    if (osqTable) return [[InvScheduler shared] printSchemaForTable:osqTable];
+                    return [[InvScheduler shared] printResultOfSQL:osqSQL];
+                }
+                if ((osqList ? 1 : 0) + (osqAll ? 1 : 0) + (osqQuery ? 1 : 0) != 1) {
+                    fprintf(stderr, "osq needs exactly one of --list, --all or --query NAME.\n\n");
+                    printUsage(argv[0]);
+                    return 1;
+                }
+                if (osqList) {
+                    return [[InvScheduler shared] listPackQueries];
+                }
+                LogInfo( @"Running Local Command - osquery query packs...");
+                return [[InvScheduler shared] runPackNowWithQuery:osqQuery print:osqPrint];
             } break;
             case CommandTypeRegister: {
                 int result = 1;
