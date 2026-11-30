@@ -10,12 +10,14 @@
 {% endblock %}
 
 {% block bodyPanel %}
+	<!--
 	<p class="text-muted small">
 		Queries are a shared library; the <a href="{{ url_for('osquery.packsPage') }}">Query Packs</a> page chooses which queries each pack holds
 		and which client groups get it. Each query runs on the client's embedded osquery. Only a single <code>SELECT</code> is allowed, and event tables
 		(<code>*_events</code>) are not available. Changing the SQL, ignored columns or mode raises the query's version,
 		which makes every client send a full result again.
 	</p>
+	-->
 	<div id="toolbar" class="d-flex align-items-center gap-2">
 		{% if can_edit %}
 		<button id="addButton" type="button" class="btn btn-default" title="Add Query"><i class="fa fa-plus"></i></button>

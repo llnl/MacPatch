@@ -10,17 +10,17 @@
 {% endblock %}
 
 {% block bodyPanel %}
-	<p class="text-muted small">
-		A query pack is a named set of queries from the <a href="{{ url_for('osquery.queriesPage') }}">query library</a>. The <b>default</b> pack goes
-		to every client; any other pack goes to the client groups it is assigned to. A query can be in several packs.
-	</p>
 	<div id="toolbar">
 		{% if can_edit %}
 		<button id="addButton" type="button" class="btn btn-default" title="Add Query Pack"><i class="fa fa-plus"></i></button>
 		{% endif %}
 	</div>
 	<table id="table" class="table table-bordered table-sm table-striped" data-toolbar="#toolbar"></table>
-
+	<br>
+	<p class="text-muted small">
+		A query pack is a named set of queries from the <a href="{{ url_for('osquery.queriesPage') }}">query library</a>. The <b>default</b> pack goes
+		to every client; any other pack goes to the client groups it is assigned to. A query can be in several packs.
+	</p>
 	<!-- add / rename pack -->
 	<div class="modal fade" id="packModal" tabindex="-1" aria-hidden="true">
 		<div class="modal-dialog">
