@@ -1,5 +1,10 @@
 {% extends "base.html" %}
 
+{% block styles %}
+	{{ super() }}
+	{% if not query and can_edit %}<link href="{{ url_for('static', filename='css/query-builder.mp.css') }}" rel="stylesheet">{% endif %}
+{% endblock %}
+
 {% block pageHeader %}
 	{{ title }}{% if query %} <small class="text-muted">- {{ query.name }} (version {{ query.version }})</small>{% endif %}
 {% endblock %}
@@ -13,7 +18,56 @@
 			<div class="form-text">Letters, digits, _ . and - only. The name is unique and is the key of the rows this query collects, so renaming raises the version.</div>
 		</div>
 
-		<div class="mb-3">
+		{% if not query and can_edit %}
+		<ul class="nav nav-pills mb-3" id="qMode2" role="tablist">
+			<li class="nav-item"><button type="button" class="nav-link active" id="modeSql" data-mode="sql">Write SQL</button></li>
+			<li class="nav-item"><button type="button" class="nav-link" id="modeVisual" data-mode="visual">Visual builder</button></li>
+		</ul>
+
+		<div id="vqb" class="border rounded p-3 mb-3" style="display:none">
+			<div class="row">
+				<div class="col-lg-8 mb-2">
+					<label class="form-label">Table <span class="text-muted small vqb-count"></span></label>
+					<input type="search" class="form-control form-control-sm mb-1 vqb-find" placeholder="Search tables..." autocomplete="off">
+					<select class="form-select vqb-table" size="1"></select>
+					<div class="form-text vqb-desc"></div>
+				</div>
+			</div>
+			<div class="text-danger small vqb-error" role="alert"></div>
+			<div class="alert alert-warning py-1 small vqb-required" style="display:none"></div>
+
+			<div class="vqb-detail" style="display:none">
+				<h6 class="mt-2">Columns <span class="text-muted small">(none ticked = all columns)</span>
+					<a href="#" class="small ms-2 vqb-all" onclick="return false">all</a> <a href="#" class="small ms-1 vqb-none" onclick="return false">none</a></h6>
+				<div class="vqb-cols border rounded p-2 mb-3" style="max-height: 30vh; overflow: auto;"></div>
+
+				<h6>Filters</h6>
+				<div class="vqb-builder mb-3"></div>
+
+				<div class="row">
+					<div class="col-md-4 mb-2">
+						<label class="form-label">Order by</label>
+						<select class="form-select form-select-sm vqb-order"></select>
+					</div>
+					<div class="col-md-3 mb-2">
+						<label class="form-label">Direction</label>
+						<select class="form-select form-select-sm vqb-dir"><option value="ASC">ascending</option><option value="DESC">descending</option></select>
+					</div>
+					<div class="col-md-3 mb-2">
+						<label class="form-label">Limit</label>
+						<input type="number" min="1" class="form-control form-control-sm vqb-limit" placeholder="no limit">
+					</div>
+				</div>
+
+				<label class="form-label mt-2">SQL</label>
+				<textarea class="form-control font-monospace vqb-sql" rows="4" readonly></textarea>
+				<button type="button" class="btn btn-outline-primary btn-sm mt-2 vqb-use" disabled>Use this SQL</button>
+				<span class="text-muted small ms-2">copies it into the SQL box, where you can still change it</span>
+			</div>
+		</div>
+		{% endif %}
+
+		<div class="mb-3" id="sqlBox">
 			<label for="qSql" class="form-label">SQL</label>
 			<textarea class="form-control font-monospace" id="qSql" rows="10" spellcheck="false" {{ ro }}
 			          placeholder="SELECT name, bundle_identifier, bundle_short_version, path FROM apps;">{{ query.sql if query else '' }}</textarea>
@@ -77,6 +131,36 @@
 {% block javascript %}
 	{{ super() }}
 	<script src="{{ url_for('static', filename='static_components/macpatch/mp.js') }}"></script>
+	{% if not query and can_edit %}
+	<script src="{{ url_for('static', filename='yarn_components/jQuery-QueryBuilder/dist/js/query-builder.standalone.js') }}"></script>
+	<script src="{{ url_for('static', filename='static_components/macpatch/osquery-sql.js') }}"></script>
+	<script src="{{ url_for('static', filename='static_components/macpatch/osquery-builder.js') }}"></script>
+	<script>
+	(function () {
+		var $ = window.jQuery, built = null, loading = null;
+		function show(mode) {
+			var visual = mode === 'visual';
+			$('#modeSql').toggleClass('active', !visual); $('#modeVisual').toggleClass('active', visual);
+			$('#vqb').toggle(visual);
+			if (visual && !loading) {
+				loading = OsqueryBuilder.init({
+					root: '#vqb',
+					catalogUrl: {{ url_for('static', filename='static_components/macpatch/osquery-catalog.json') | tojson }},
+					onUse: function (sql, table) {
+						document.getElementById('qSql').value = sql;
+						var name = document.getElementById('qName');
+						if (!name.value.trim() && table) name.value = table;     // a starting name; it can be changed
+						show('sql');
+						document.getElementById('qSql').focus();
+					}
+				}).then(function (b) { built = b; return b; }, function () { loading = null; });
+			}
+		}
+		$('#modeSql').on('click', function () { show('sql'); });
+		$('#modeVisual').on('click', function () { show('visual'); });
+	}());
+	</script>
+	{% endif %}
 	<script>
 	(function () {
 		var queryId = {{ (query.id if query else none) | tojson }};

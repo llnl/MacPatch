@@ -449,3 +449,112 @@ def test_client_group_page_has_the_inventory_tab_between_software_and_users():
     order = [html.index(x) for x in ('href="#reqSoftware"', 'href="#groupInventory"', 'href="#users"')]
     assert order == sorted(order)
     assert 'id="groupInventory"' in html and 'selectedTab == 6' in html
+
+
+# ------------------------------------------------------------------ visual query builder
+def test_new_query_page_offers_the_visual_builder_but_editing_does_not(admin, plain):
+    html = admin.get('/osquery/queries/new').get_data(as_text=True)
+    assert 'id="modeVisual"' in html and 'id="vqb"' in html and 'osquery-sql.js' in html and 'osquery-builder.js' in html
+    assert 'osquery-catalog.json' in html and 'query-builder.standalone.js' in html
+    qid = mkquery(admin).get_json()['id']
+    edit = admin.get('/osquery/queries/%d/edit' % qid).get_data(as_text=True)
+    assert 'id="vqb"' not in edit and 'osquery-builder.js' not in edit        # hand written SQL cannot be turned back into rules
+    assert 'id="vqb"' not in plain.get('/osquery/queries/%d/edit' % qid).get_data(as_text=True)
+
+
+def test_catalog_is_valid_and_matches_what_the_server_accepts():
+    import json
+    cat = json.loads((CONSOLE / 'mpconsole/static/static_components/macpatch/osquery-catalog.json').read_text())
+    tables = cat['tables']
+    assert cat['platform'] == 'darwin' and len(tables) > 100
+    assert not [t for t in tables if t.endswith('_events')]                      # the server rejects event tables
+    for name in ('apps', 'os_version', 'system_info', 'processes', 'file', 'launchd'):
+        assert name in tables and tables[name]['columns'], name
+    for name, t in tables.items():
+        names = [c['name'] for c in t['columns']]
+        assert names and len(names) == len(set(names)), name                    # no empty or repeated columns
+        assert all(c['type'] in ('text', 'integer', 'double') for c in t['columns']), name
+    # every table the seeded default queries read is in the catalogue, with the columns they select
+    from mpconsole import osq_core
+    mig = (CONSOLE / 'mpconsole/migrations/versions/100019_osquery_inventory.py').read_text()
+    for table in ('system_info', 'os_version', 'apps'):
+        assert table in tables
+    assert {'name', 'bundle_identifier', 'bundle_short_version', 'path'} <= {c['name'] for c in tables['apps']['columns']}
+    # and the SQL the builder writes for a table is accepted by the server's validator
+    for name in tables:
+        sql, found = osq_core.validate_sql('SELECT * FROM %s;' % name)
+        assert found == [name], name
+
+
+def test_catalog_generator_reads_the_platform_list_not_folder_names(tmp_path):
+    import subprocess, sys, json
+    specs = tmp_path / 'specs'; (specs / 'darwin').mkdir(parents=True); (specs / 'linux').mkdir()
+    (specs / 'CMakeLists.txt').write_text('''
+set(platform_independent_spec_files
+    time.table
+  )
+  set(platform_dependent_spec_files
+    "darwin/mac_only.table:macos"
+    "linux/lin_only.table:linux"
+    "darwin/mac_events.table:macos"
+  )
+''')
+    (specs / 'time.table').write_text('table_name("time")\ndescription("t")\nschema([Column("hour", INTEGER, "h")])\n')
+    (specs / 'darwin' / 'mac_only.table').write_text('table_name("mac_only")\ndescription("m")\nschema([Column("a", TEXT, "x", required=True)])\nextended_schema(LINUX, [Column("nope", TEXT, "x")])\nextended_schema(DARWIN, [Column("extra", BIGINT, "x")])\n')
+    (specs / 'linux' / 'lin_only.table').write_text('table_name("lin_only")\ndescription("l")\nschema([Column("a", TEXT, "x")])\n')
+    (specs / 'darwin' / 'mac_events.table').write_text('table_name("mac_events")\ndescription("e")\nschema([Column("a", TEXT, "x")])\nattributes(event_subscriber=True)\n')
+    out = subprocess.run([sys.executable, str(CONSOLE / 'tools/gen_osquery_catalog.py'), str(specs)], capture_output=True, text=True, check=True).stdout
+    tables = json.loads(out)['tables']
+    assert sorted(tables) == ['mac_only', 'time']                                 # no linux table, no event table
+    assert [c['name'] for c in tables['mac_only']['columns']] == ['a', 'extra']  # macOS extras kept, linux extras dropped
+    assert tables['mac_only']['columns'][0]['required'] is True and tables['mac_only']['columns'][1]['type'] == 'integer'
+
+
+def test_javascript_sql_generator_tests_pass():
+    """The generator writes the SQL agents run: its own tests (node --test) are part of this suite."""
+    import shutil, subprocess
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node is not installed')
+    r = subprocess.run([node, '--test', str(CONSOLE / '_tests/osquery_sql.test.js')], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-500:]
+
+
+def test_generated_sql_is_accepted_by_the_server_and_hostile_values_stay_data():
+    """Run the JS generator over every operator with hostile values; each query must pass the server's validator
+    and run on a real SQL engine without changing the table (a value never becomes SQL)."""
+    import json, shutil, sqlite3, subprocess
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node is not installed')
+    js = r"""
+const S = require(process.argv[1]);
+const hostile = ["x'; DROP TABLE apps; --", "' OR '1'='1", "''", "a\\", "50%_off", '"; DELETE FROM apps; --', "/*", "*/ OR 1=1 /*", "é☕", "a'b'c", ";", "-- c", "x' UNION SELECT * FROM apps --"];
+const types = { name: 'text', pid: 'integer', cpu: 'double' };
+const many = { between: 2, not_between: 2, in: 3, not_in: 3 }, none = ['is_empty', 'is_not_empty', 'is_null', 'is_not_null'];
+const out = [];
+S.OPERATORS.forEach((op) => hostile.forEach((h) => ['name', 'pid'].forEach((f) => {
+  const v = none.includes(op) ? null : many[op] ? Array(many[op]).fill(h) : h;
+  out.push(S.build({ table: 'apps', where: { condition: 'AND', rules: [{ field: f, operator: op, value: v }] }, columnTypes: types }));
+})));
+console.log(JSON.stringify(out));
+"""
+    r = subprocess.run([node, '-e', js, str(CONSOLE / 'mpconsole/static/static_components/macpatch/osquery-sql.js')],
+                       capture_output=True, text=True, check=True)
+    queries = json.loads(r.stdout)
+    from mpconsole import osq_core
+    assert len(queries) > 400
+    for sql in queries:
+        assert osq_core.validate_sql(sql)[1] == ['apps'], sql
+        db = sqlite3.connect(':memory:')
+        db.execute('create table apps (name text, pid integer, cpu double)')
+        db.executemany('insert into apps values (?, ?, ?)', [('Mail', 1, .1), ('Safari', 2, .2), ("x'; DROP TABLE apps; --", 3, .3)])
+        db.execute(sql.rstrip(';')).fetchall()                                   # a syntax error would mean a value escaped its quotes
+        assert db.execute('select count(*) from apps').fetchone()[0] == 3, sql
+
+
+def test_the_sql_editing_path_is_unchanged_when_not_creating(admin):
+    qid = mkquery(admin).get_json()['id']
+    html = admin.get('/osquery/queries/%d/edit' % qid).get_data(as_text=True)
+    assert 'id="qSql"' in html and 'id="querySave"' in html
+    assert 'query-builder' not in html and 'osquery-catalog' not in html          # nothing of the builder is loaded
