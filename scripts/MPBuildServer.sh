@@ -2,7 +2,7 @@
 #
 # ----------------------------------------------------------------------------
 # Script: MPBuildServer.sh
-# Version: 3.9.0
+# Version: 3.10.0
 #
 # Description:
 # This is a very simple script to demonstrate how to automate
@@ -12,6 +12,14 @@
 # Simply modify the GITROOT and BUILDROOT variables
 #
 # History:
+# 3.10.0    TLS 1.3 support
+#           - Builds OpenSSL 3.5 (LTS) from source into Server/openssl-3.5
+#             (static libs, so the nginx binary has no runtime library path)
+#           - nginx is now compiled against that OpenSSL on Linux and macOS
+#             (no longer uses the system or brew OpenSSL)
+#           - Build fails if the OpenSSL or nginx build does not produce
+#             a working OpenSSL 3.5 binary
+#           - Adds perl to the required Linux packages (needed by OpenSSL)
 # 3.9.0     Major virtual environment and build improvements
 #           - Fixed virtual environment paths: now correctly uses Server/apps/env/
 #           - Server venv now uses pyRequiredServer.txt (was using wrong file)
@@ -159,6 +167,10 @@ MPSERVERBASE="/opt/MacPatch/Server"
 BUILDROOT="${MPBASE}/.build/server"
 TMP_DIR="${MPBASE}/.build/tmp"
 SRC_DIR="${MPSERVERBASE}/conf/src/server"
+# OpenSSL (built from source, nginx is linked against it for TLS 1.3)
+OPENSSL_VERSION="3.5.10"
+OPENSSL_SHA256="809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03"
+OPENSSL_PREFIX="${MPSERVERBASE}/openssl-3.5"
 OWNERGRP="79:70"
 CA_CERT="NA"
 RHEL_MAJOR="0"
@@ -477,9 +489,9 @@ if $USELINUX; then
         curl -sLk https://dl.yarnpkg.com/rpm/yarn.repo -o /etc/yum.repos.d/yarn.repo
         # Check if needed packges are installed or install
         if [ $RHEL_MAJOR == "8" ]; then
-            pkgs=("gcc" "gcc-c++" "zlib-devel" "pcre-devel" "openssl-devel" "python3.12" "python3.12-devel" "python3.12-setuptools" "python3.12-pip" "yarn" "redis6")
+            pkgs=("gcc" "gcc-c++" "perl-core" "zlib-devel" "pcre-devel" "openssl-devel" "python3.12" "python3.12-devel" "python3.12-setuptools" "python3.12-pip" "yarn" "redis6")
         elif [ $RHEL_MAJOR == "9" ]; then
-            pkgs=("gcc" "gcc-c++" "zlib-devel" "pcre-devel" "openssl-devel" "python3.12" "python3.12-devel" "python3.12-setuptools" "python3.12-pip" "yarn" "redis")
+            pkgs=("gcc" "gcc-c++" "perl-core" "zlib-devel" "pcre-devel" "openssl-devel" "python3.12" "python3.12-devel" "python3.12-setuptools" "python3.12-pip" "yarn" "redis")
         fi
 
         for i in "${pkgs[@]}"
@@ -549,7 +561,7 @@ if $USELINUX; then
         curl -sSk https://dl.yarnpkg.com/debian/pubkey.gpg | sudo apt-key add -
         echo "deb https://dl.yarnpkg.com/debian/ stable main" | sudo tee /etc/apt/sources.list.d/yarn.list
         #statements
-        pkgs=("build-essential" "zlib1g-dev" "libpcre3-dev" "libssl-dev" "python3-dev" "python3-pip" "python3-venv" "yarn")
+        pkgs=("build-essential" "perl" "zlib1g-dev" "libpcre3-dev" "libssl-dev" "python3-dev" "python3-pip" "python3-venv" "yarn")
         for i in "${pkgs[@]}"
         do
             if [ $i == "yarn" ]; then
@@ -677,6 +689,114 @@ download_nginx() {
     fi
 }
 
+# ------------------
+# Download or use bundled OpenSSL
+# ------------------
+download_openssl() {
+    local version="${1:-$OPENSSL_VERSION}"
+    local url="https://github.com/openssl/openssl/releases/download/openssl-${version}/openssl-${version}.tar.gz"
+    local build_dir="/tmp/openssl-build-${DTS}"
+    local tarball="openssl-${version}.tar.gz"
+    local actual_sha=""
+
+    # Status messages go to stderr so command substitution only captures the path
+    echo >&2
+    echo "* Downloading OpenSSL ${version}" >&2
+    echo "-----------------------------------------------------------------------" >&2
+
+    mkdir -p "${build_dir}"
+
+    if curl -f -L -o "${build_dir}/${tarball}" "${url}" 2>/dev/null; then
+        if command -v sha256sum >/dev/null 2>&1; then
+            actual_sha=$(sha256sum "${build_dir}/${tarball}" | awk '{print $1}')
+        else
+            actual_sha=$(shasum -a 256 "${build_dir}/${tarball}" | awk '{print $1}')
+        fi
+
+        if [ "$actual_sha" == "$OPENSSL_SHA256" ]; then
+            echo "✓ Downloaded OpenSSL ${version} (SHA256 verified)" >&2
+            echo "${build_dir}/${tarball}"
+            return 0
+        fi
+        echo "✗ SHA256 mismatch for ${tarball}" >&2
+        echo "  expected: ${OPENSSL_SHA256}" >&2
+        echo "  actual:   ${actual_sha}" >&2
+    else
+        echo "✗ Failed to download OpenSSL from github.com" >&2
+    fi
+
+    # Fallback to a bundled OpenSSL 3.5.x tarball (the build verifies the version afterwards)
+    local bundled=$(find "${SRC_DIR}" -name "openssl-3.5.*.tar.gz" -type f 2>/dev/null | head -n 1)
+    if [ -n "$bundled" ] && [ -f "$bundled" ]; then
+        echo "✓ Using bundled OpenSSL: $bundled" >&2
+        echo "$bundled"
+        return 0
+    fi
+
+    echo "✗ ERROR: Could not obtain OpenSSL ${version}" >&2
+    return 1
+}
+
+# Build OpenSSL 3.5 into ${OPENSSL_PREFIX} (static libs only, nginx links against these)
+# ------------------
+echo
+echo "* Build OpenSSL ${OPENSSL_VERSION}"
+echo "-----------------------------------------------------------------------"
+echo "See OpenSSL build status in ${MPSERVERBASE}/logs/openssl-build.log"
+echo
+
+OPENSSL_TAR_PATH=$(download_openssl)
+if [ $? -ne 0 ] || [ -z "$OPENSSL_TAR_PATH" ]; then
+    echo "ERROR: Failed to obtain OpenSSL source"
+    exit 1
+fi
+
+mkdir -p ${BUILDROOT}/openssl
+tar xfz "${OPENSSL_TAR_PATH}" --strip 1 -C ${BUILDROOT}/openssl
+
+# Clean up temporary download if it was downloaded
+if [[ "${OPENSSL_TAR_PATH}" == /tmp/openssl-build-* ]]; then
+    rm -rf "$(dirname "${OPENSSL_TAR_PATH}")"
+fi
+
+if $USELINUX; then
+    BUILD_JOBS=$(nproc 2>/dev/null || echo 2)
+else
+    BUILD_JOBS=$(sysctl -n hw.ncpu 2>/dev/null || echo 2)
+fi
+
+cd ${BUILDROOT}/openssl
+echo " - Configure OpenSSL (prefix ${OPENSSL_PREFIX})"
+./config --prefix=${OPENSSL_PREFIX} \
+    --openssldir=${OPENSSL_PREFIX}/ssl \
+    --libdir=lib \
+    no-shared no-tests > ${MPSERVERBASE}/logs/openssl-build.log 2>&1
+if [ $? -ne 0 ]; then
+    echo "ERROR: OpenSSL configure failed. See ${MPSERVERBASE}/logs/openssl-build.log"
+    exit 1
+fi
+
+echo " - Compile OpenSSL (${BUILD_JOBS} jobs)"
+make -j${BUILD_JOBS} >> ${MPSERVERBASE}/logs/openssl-build.log 2>&1
+if [ $? -ne 0 ]; then
+    echo "ERROR: OpenSSL build failed. See ${MPSERVERBASE}/logs/openssl-build.log"
+    exit 1
+fi
+
+echo " - Install OpenSSL to ${OPENSSL_PREFIX}"
+make install_sw install_ssldirs >> ${MPSERVERBASE}/logs/openssl-build.log 2>&1
+if [ $? -ne 0 ]; then
+    echo "ERROR: OpenSSL install failed. See ${MPSERVERBASE}/logs/openssl-build.log"
+    exit 1
+fi
+
+OPENSSL_BUILT_VER=$(${OPENSSL_PREFIX}/bin/openssl version 2>&1)
+if [[ "$OPENSSL_BUILT_VER" != "OpenSSL 3.5."* ]]; then
+    echo "ERROR: Expected OpenSSL 3.5.x in ${OPENSSL_PREFIX}, got: ${OPENSSL_BUILT_VER}"
+    exit 1
+fi
+echo " - Built ${OPENSSL_BUILT_VER}"
+
 # Build NGINX
 # ------------------
 echo
@@ -707,8 +827,12 @@ fi
 
 cd ${BUILDROOT}/nginx
 
+# nginx links against the OpenSSL 3.5 built above (static), not the system/brew OpenSSL.
+# The -I/-L paths come first so the built headers and libs win over system ones.
 if $USELINUX; then
     ./configure --prefix=${MPSERVERBASE}/nginx \
+    --with-cc-opt="-I${OPENSSL_PREFIX}/include" \
+    --with-ld-opt="-L${OPENSSL_PREFIX}/lib" \
     --without-http_autoindex_module \
     --with-http_v2_module \
     --with-http_ssl_module \
@@ -716,12 +840,10 @@ if $USELINUX; then
     --user=www-data \
     --group=www-data > ${MPSERVERBASE}/logs/nginx-build.log 2>&1
 else
-    # Now using brew installed openssl and pcre
-    OPENSSLPWD=`sudo -u _appserver bash -c "brew --prefix openssl"`
     export KERNEL_BITS=64
     ./configure --prefix=${MPSERVERBASE}/nginx \
-    --with-cc-opt="-I${OPENSSLPWD}/include" \
-    --with-ld-opt="-L${OPENSSLPWD}/lib" \
+    --with-cc-opt="-I${OPENSSL_PREFIX}/include" \
+    --with-ld-opt="-L${OPENSSL_PREFIX}/lib" \
     --with-http_v2_module \
     --without-http_autoindex_module \
     --without-http_ssi_module \
@@ -729,9 +851,29 @@ else
     --with-pcre > ${MPSERVERBASE}/logs/nginx-build.log 2>&1
 
 fi
+if [ $? -ne 0 ]; then
+    echo "ERROR: nginx configure failed. See ${MPSERVERBASE}/logs/nginx-build.log"
+    exit 1
+fi
 
-make  >> ${MPSERVERBASE}/logs/nginx-build.log 2>&1
+make -j${BUILD_JOBS} >> ${MPSERVERBASE}/logs/nginx-build.log 2>&1
+if [ $? -ne 0 ]; then
+    echo "ERROR: nginx build failed. See ${MPSERVERBASE}/logs/nginx-build.log"
+    exit 1
+fi
 make install >> ${MPSERVERBASE}/logs/nginx-build.log 2>&1
+if [ $? -ne 0 ]; then
+    echo "ERROR: nginx install failed. See ${MPSERVERBASE}/logs/nginx-build.log"
+    exit 1
+fi
+
+# Verify nginx was built with OpenSSL 3.5 (required for TLS 1.3)
+NGINX_SSL_VER=$(${MPSERVERBASE}/nginx/sbin/nginx -V 2>&1 | grep "built with OpenSSL")
+echo " - nginx: ${NGINX_SSL_VER}"
+if [[ "$NGINX_SSL_VER" != *"OpenSSL 3.5."* ]]; then
+    echo "ERROR: nginx was not built with OpenSSL 3.5.x"
+    exit 1
+fi
 
 mv ${MPSERVERBASE}/nginx/conf/nginx.conf ${MPSERVERBASE}/nginx/conf/nginx.conf.orig
 if $USEMACOS; then
@@ -772,6 +914,11 @@ echo "Setting executable permissions (755)..."
 # Nginx binary
 if [ -f "${MPSERVERBASE}/nginx/sbin/nginx" ]; then
     chmod 755 "${MPSERVERBASE}/nginx/sbin/nginx"
+fi
+
+# OpenSSL binary
+if [ -f "${OPENSSL_PREFIX}/bin/openssl" ]; then
+    chmod 755 "${OPENSSL_PREFIX}/bin/openssl"
 fi
 
 # Shell scripts in all locations

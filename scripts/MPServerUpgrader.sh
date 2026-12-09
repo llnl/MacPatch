@@ -2,12 +2,18 @@
 #
 # ----------------------------------------------------------------------------
 # Script: MPServerUpgrader.sh
-# Version: 3.5.0
+# Version: 3.6.0
 #
 # Description:
 # Upgrade script will upgrade a current install of the MacPatch server
 #
 # History:
+# 3.6.0 - TLS 1.3 support:
+#       - MPBuildServer.sh now builds OpenSSL 3.5 into Server/openssl-3.5 and
+#         links nginx against it; verify_installation checks it exists
+#       - Restored nginx site configs are updated to TLSv1.2/TLSv1.3
+#       - Runs "nginx -t" on the restored config before services start
+#       - Keeps openssl binary executable during the permissions pass
 # 3.5.0 - Virtual environment and SECRET_KEY improvements:
 #       - Cleans up old venvs before build (removes Server/env/, Server/apps/env/)
 #       - Ensures fresh venvs are created at correct location by MPBuildServer.sh
@@ -992,6 +998,12 @@ verify_installation() {
         ((error_count++))
     fi
 
+    # OpenSSL 3.5 (TLS 1.3) must have been built by MPBuildServer.sh
+    if [ ! -x "${MPSERVERBASE}/openssl-3.5/bin/openssl" ]; then
+        log_message "ERROR: openssl-3.5 missing - OpenSSL build may have failed"
+        ((error_count++))
+    fi
+
     if [ ! -f "/opt/MacPatch/scripts/MPBuildServer.sh" ]; then
         log_message "ERROR: MPBuildServer.sh missing - build may have failed"
         ((error_count++))
@@ -1576,6 +1588,25 @@ if [ -d "${MPBASEBACK}/Server/nginx/conf/sites" ]; then
         exit 1
     fi
     log_message "Nginx sites restored successfully to ${MPSERVERBASE}/nginx/conf/sites"
+
+    # The restored site files carry the old TLS settings. Enable TLS 1.3 (and drop
+    # TLS 1.0/1.1). Cert, key, port and other customizations are left untouched.
+    log_message "Updating restored nginx sites for TLS 1.3..."
+    for site_conf in "${MPSERVERBASE}"/nginx/conf/sites/*.conf; do
+        [ -f "$site_conf" ] || continue
+        perl -pi -e 's/^(\s*ssl_protocols)\s+.*$/$1 TLSv1.2 TLSv1.3;/; s/^(\s*ssl_ciphers)\s+ECDH\+AESGCM:DH\+AESGCM:ECDH\+AES256:DH\+AES256:ECDH\+AES128:DH\+AES:RSA\+AESGCM:RSA\+AES:!aNULL:!MD5:!DSS;/$1 ECDH+AESGCM:ECDH+CHACHA20:!aNULL:!MD5:!DSS;/; s/^(\s*ssl_prefer_server_ciphers\s+)on;/${1}off;/' "$site_conf" || \
+            log_message "WARNING: Failed to update TLS settings in $(basename "$site_conf")"
+    done
+
+    # Validate the final nginx config against the new binary before services start
+    if [ -x "${MPSERVERBASE}/nginx/sbin/nginx" ]; then
+        if "${MPSERVERBASE}/nginx/sbin/nginx" -t >> "${BACKUP_LOG}" 2>&1; then
+            log_message "nginx configuration test passed"
+        else
+            log_message "ERROR: nginx configuration test failed after restoring sites"
+            exit 1
+        fi
+    fi
 else
     log_message "WARNING: nginx sites not found in backup, skipping..."
 fi
@@ -1654,6 +1685,102 @@ if [ -f "${MPBASEBACK}/Server/apps/.mpconsole" ]; then
     log_message ".mpconsole restored successfully"
 else
     log_message "WARNING: .mpconsole not found in backup, skipping"
+fi
+
+# Migrate etc/siteconfig.json settings into .mpglobal.
+# The API, Console and services no longer read siteconfig.json. These values move:
+#   settings.server.apiKey        -> MP_API_KEY
+#   settings.server.priKey/pubKey -> MP_SERVER_PRI_KEY / MP_SERVER_PUB_KEY
+#                                    (only used by the Console add-site-keys / reset-site-keys
+#                                    commands; the API reads the active key from mp_site_keys)
+#   settings.server.inventory_dir -> MP_INVENTORY_DIR
+#   settings.mailserver           -> MAIL_* (only where MAIL_* is not already set)
+# Values already in .mpglobal are never overwritten, so running the upgrade twice is safe.
+log_message "Migrating siteconfig.json settings to .mpglobal..."
+OLD_SITECONFIG="${MPBASEBACK}/Server/etc/siteconfig.json"
+NEW_MPGLOBAL="${MPSERVERBASE}/apps/.mpglobal"
+if [ -f "$OLD_SITECONFIG" ] && [ -f "$NEW_MPGLOBAL" ]; then
+    MIGRATE_PY="python3"
+    for py in "${MPSERVERBASE}/apps/env/server/bin/python3" "${MPSERVERBASE}/apps/env/api/bin/python3"; do
+        if [ -x "$py" ]; then MIGRATE_PY="$py"; break; fi
+    done
+
+    migrate_out=$("$MIGRATE_PY" - "$OLD_SITECONFIG" "$NEW_MPGLOBAL" <<'PYEOF'
+import json, os, sys
+
+old_file, mpglobal = sys.argv[1], sys.argv[2]
+
+try:
+    with open(old_file) as fd:
+        settings = json.load(fd).get('settings') or {}
+except Exception as e:
+    print("ERROR: could not read %s: %s" % (old_file, e))
+    sys.exit(1)
+
+server = settings.get('server') or {}
+mail = settings.get('mailserver') or {}
+
+# Keys already set in .mpglobal win
+existing = set()
+with open(mpglobal) as fd:
+    for line in fd:
+        line = line.strip()
+        if line and not line.startswith('#') and '=' in line:
+            existing.add(line.split('=', 1)[0].strip())
+
+wanted = []
+def add(key, value):
+    if value in (None, '') or key in existing:
+        return
+    wanted.append((key, str(value)))
+
+add('MP_API_KEY', server.get('apiKey'))
+add('MP_SERVER_PRI_KEY', server.get('priKey'))
+add('MP_SERVER_PUB_KEY', server.get('pubKey'))
+add('MP_INVENTORY_DIR', server.get('inventory_dir'))
+
+# The old mailserver block used server/port/usetls/username/password
+if mail.get('server'):
+    add('MAIL_SERVER', mail.get('server'))
+    add('MAIL_PORT', mail.get('port'))
+    add('MAIL_USE_TLS', 'yes' if mail.get('usetls') else 'no')
+    add('MAIL_USE_SSL', 'no')
+    add('MAIL_USERNAME', mail.get('username'))
+    add('MAIL_PASSWORD', mail.get('password'))
+
+if not wanted:
+    print("NOCHANGE")
+    sys.exit(0)
+
+with open(mpglobal, 'a') as fd:
+    fd.write("\n# Migrated from etc/siteconfig.json during upgrade\n")
+    for key, value in wanted:
+        # Quote so spaces and # in values survive the dotenv parser
+        fd.write("%s='%s'\n" % (key, value.replace("'", "\\'")))
+
+print("MIGRATED " + " ".join(k for k, _ in wanted))
+PYEOF
+)
+    migrate_rc=$?
+    if [ $migrate_rc -ne 0 ]; then
+        log_message "ERROR: siteconfig.json migration failed: ${migrate_out}"
+        log_message "ERROR: The API key, server keys and inventory dir must be set in ${NEW_MPGLOBAL} before starting services."
+        exit 1
+    fi
+    chmod 600 "$NEW_MPGLOBAL" 2>/dev/null || true
+    if [ "$migrate_out" = "NOCHANGE" ]; then
+        log_message "siteconfig.json: nothing to migrate (values already in .mpglobal)"
+    else
+        log_message "siteconfig.json migrated to .mpglobal: ${migrate_out#MIGRATED }"
+        log_message "NOTE: old etc/siteconfig.json is no longer read. It still holds the old values, including the API key."
+    fi
+
+    # The apiKey is the SUS patch post secret; the old repo default was 123456
+    if grep -q "^MP_API_KEY='123456'" "$NEW_MPGLOBAL" 2>/dev/null; then
+        log_message "WARNING: MP_API_KEY is the old default (123456). Change it in ${NEW_MPGLOBAL} and restart."
+    fi
+else
+    log_message "No siteconfig.json in backup or no .mpglobal, skipping migration"
 fi
 
 # Handle legacy .cfg files if they exist in backup (backwards compatibility)
@@ -1778,6 +1905,12 @@ if [[ "$platform" == "linux" ]]; then
         log_message "Set nginx binary to 755"
     fi
 
+    # OpenSSL 3.5 binary (built by MPBuildServer.sh)
+    if [ -f "${MPSERVERBASE}/openssl-3.5/bin/openssl" ]; then
+        chmod 755 "${MPSERVERBASE}/openssl-3.5/bin/openssl"
+        log_message "Set openssl binary to 755"
+    fi
+
     # Virtual environment binaries - all files in venv/bin should be 755
     # Check both old location (Server/env) and new location (Server/apps/env)
     for venv_bin in "${MPSERVERBASE}/env/api/bin" "${MPSERVERBASE}/env/console/bin" "${MPSERVERBASE}/env/server/bin" \
@@ -1821,6 +1954,12 @@ else
     if [ -f "${MPSERVERBASE}/nginx/sbin/nginx" ]; then
         chmod 755 "${MPSERVERBASE}/nginx/sbin/nginx"
         log_message "Set nginx binary to 755"
+    fi
+
+    # OpenSSL 3.5 binary (built by MPBuildServer.sh)
+    if [ -f "${MPSERVERBASE}/openssl-3.5/bin/openssl" ]; then
+        chmod 755 "${MPSERVERBASE}/openssl-3.5/bin/openssl"
+        log_message "Set openssl binary to 755"
     fi
 
     # Virtual environment binaries - all files in venv/bin should be 755
