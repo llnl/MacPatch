@@ -64,7 +64,7 @@
 /**
  Raw synchronous request, used where the body is not a JSON dictionary or the response headers matter
  (osquery inventory: gzip bodies, ETag / If-None-Match). Servers are tried in order until one answers 2xx or 304.
- The signature uses an epoch time stamp, as the /api/v5 endpoints expect.
+ The signature uses an epoch time stamp, as the /api/v5 and /api/v6 endpoints expect.
 
  @param method GET or POST
  @param urlPath URL path, server info will automatically be populated

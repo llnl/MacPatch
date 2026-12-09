@@ -100,4 +100,79 @@
  */
 - (NSDictionary *)rsaKeysForRegistration:(NSError **)error;
 
+/*! Verify a server signature (RSA PKCS#1 v1.5, SHA-1, base64 encoded, what the API's signData produces)
+ *  using a PEM public key (SubjectPublicKeyInfo or RSA PUBLIC KEY).
+ *
+ *  Unlike getKeyRef: this never asserts: a key or signature that is malformed returns NO, so
+ *  data received from the network can not crash the agent.
+ * \param aMessage The signed text
+ * \param aSignatureB64 The base64 signature
+ * \param aPublicKeyPEM The public key in PEM form
+ * \returns YES only when the signature is valid for the message under that key
+ */
+- (BOOL)verifySignature:(NSString *)aSignatureB64 forMessage:(NSString *)aMessage publicKeyPEM:(NSString *)aPublicKeyPEM;
+
+/*! Decide whether a server public key update (site key rotation) can be trusted.
+ *
+ *  The server answers a key request with its active public key and a signature made by the
+ *  key the agent already holds, over "<new key hash>:<new public key PEM>". The update is
+ *  accepted only when all of these hold:
+ *   - the update has pubKey, pubKeyHash and signature
+ *   - MD5(pubKey) equals pubKeyHash (the key was not altered in transit)
+ *   - the signature verifies with the key the agent holds now (the chain of trust)
+ *   - it is not the key the agent already holds
+ * \param update The server answer (pubKey, pubKeyHash, signature)
+ * \param currentPublicKeyPEM The server public key the agent holds now
+ * \param reason Set to why the update was refused
+ * \returns YES when the new key may replace the current one
+ */
+- (BOOL)siteKeyUpdateIsTrusted:(NSDictionary *)update currentPublicKey:(NSString *)currentPublicKeyPEM reason:(NSString **)reason;
+
+/*! MD5 of a server public key, the same value as mp_site_keys.pubKeyHash (MD5 of the PEM text) */
+- (NSString *)siteKeyHash:(NSString *)aPublicKeyPEM;
+
+#pragma mark - Signed API responses (/api/v6)
+
+/*! Result of checking a /api/v6 response */
+typedef NS_ENUM(NSInteger, MPResponseCheck) {
+    MPResponseCheckValid = 0,       ///< the signature verified
+    MPResponseCheckInvalid,         ///< a signature is there and does not verify, or is missing or malformed
+    MPResponseCheckNoKey            ///< the agent has no readable server public key, nothing could be checked
+};
+
+/*! A fresh random value for the X-MP-Nonce request header (32 characters of A-Za-z0-9) */
++ (NSString *)newRequestNonce;
+
+/*! The string the server signs for a /api/v6 response. Every field is length prefixed, so one field
+ *  can not run into the next. Must match shared/response_signing.py canonicalString on the server.
+ * \param status HTTP status code of the response
+ * \param method Request method (GET, POST)
+ * \param path URL-decoded path of the request, not the full URL
+ * \param query Raw query string without the question mark, "" when there is none
+ * \param nonce The X-MP-Nonce value sent with the request
+ * \param keyHash The X-MP-Key-Hash value of the response (the key that signed)
+ * \param mode The X-MP-Verify-Mode value of the response (enforce or log)
+ * \param body The response body exactly as received
+ */
++ (NSData *)signedResponseString:(NSInteger)status method:(NSString *)method path:(NSString *)path query:(NSString *)query
+                           nonce:(NSString *)nonce keyHash:(NSString *)keyHash mode:(NSString *)mode body:(NSData *)body;
+
+/*! Verify the signature of a /api/v6 response (RSA PKCS#1 v1.5, SHA-256) against a PEM public key.
+ *  Never asserts, a malformed key or signature returns NO.
+ * \param signatureB64 X-MP-Signature, \param signedString from signedResponseString:..., \param publicKeyPEM the held key
+ */
+- (BOOL)verifyResponseSignature:(NSString *)signatureB64 signedString:(NSData *)signedString publicKeyPEM:(NSString *)publicKeyPEM;
+
+/*! Check a complete /api/v6 response against the server public key the agent holds.
+ * \param headers The response headers, looked up without regard to case
+ * \param status, method, path, query, nonce, body  The request and response, see signedResponseString:
+ * \param publicKeyPEM The server public key the agent holds, nil or empty gives MPResponseCheckNoKey
+ * \param mode Set to the verify mode the response states ("enforce" or "log"), only meaningful when the result is MPResponseCheckValid
+ * \param reason Set to why a response was refused
+ */
+- (MPResponseCheck)checkResponseHeaders:(NSDictionary *)headers status:(NSInteger)status method:(NSString *)method
+                                   path:(NSString *)path query:(NSString *)query nonce:(NSString *)nonce
+                                   body:(NSData *)body publicKeyPEM:(NSString *)publicKeyPEM
+                                   mode:(NSString **)mode reason:(NSString **)reason;
+
 @end

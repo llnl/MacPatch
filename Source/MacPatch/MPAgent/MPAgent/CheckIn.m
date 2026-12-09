@@ -31,6 +31,9 @@
 #import "Software.h"
 #import "TaskScheduler.h"
 #import "OSQuery/InvOSQ/InvScheduler.h"
+#import "AgentData.h"
+#import "MPCrypto.h"
+#import "MPRESTfull.h"
 #import <signal.h>
 
 @implementation CheckIn
@@ -46,6 +49,15 @@
 		return;
 	}
 	
+	// Tell the server which server public key this agent holds, it answers checkSiteKeys when
+	// the key was rotated. The hash is not a client column, the server reads it from the body.
+	NSString *heldKeyHash = [self heldSiteKeyHash];
+	if (heldKeyHash.length > 0) {
+		NSMutableDictionary *withKeyHash = [agentData mutableCopy];
+		withKeyHash[@"siteKeyHash"] = heldKeyHash;
+		agentData = withKeyHash;
+	}
+
 	// Post Client Checkin Data to WS
 	NSError *error = nil;
 	NSDictionary *revsDict;
@@ -58,12 +70,77 @@
 	else
 	{
 		[self updateGroupSettings:revsDict];
+		if ([revsDict[@"checkSiteKeys"] boolValue]) {
+			[self updateSiteKey:heldKeyHash];
+		}
 		[self installRequiredSoftware:revsDict];
 		[[InvScheduler shared] requestPackRefresh];
 	}
 	
 	LogInfo(@"Running client check in completed.");
 	return;
+}
+
+#pragma mark - Server (site) key rotation
+
+/// MD5 of the server public key this agent holds, nil when it has none.
+- (NSString *)heldSiteKeyHash
+{
+	AgentData *ad = [[AgentData alloc] init];
+	NSData *key = [ad getServerPublicKey];
+	if (key.length == 0) {
+		return nil;
+	}
+	NSString *pem = [[NSString alloc] initWithData:key encoding:NSUTF8StringEncoding];
+	if (pem.length == 0) {
+		return nil;
+	}
+	return [[[MPCrypto alloc] init] siteKeyHash:pem];
+}
+
+/// The server rotated its key. Fetch the new public key, accept it only when it is signed by the
+/// key this agent holds (siteKeyUpdateIsTrusted), then replace the stored key. Any failure keeps
+/// the current key, the next check-in tries again.
+- (void)updateSiteKey:(NSString *)heldKeyHash
+{
+	LogInfo(@"The server reports a new site key, checking for the update.");
+
+	AgentData *ad = [[AgentData alloc] init];
+	NSData *heldData = [ad getServerPublicKey];
+	NSString *heldPEM = heldData.length ? [[NSString alloc] initWithData:heldData encoding:NSUTF8StringEncoding] : nil;
+	if (heldPEM.length == 0 || heldKeyHash.length == 0) {
+		LogError(@"[SiteKey] This agent has no server public key, it has to be registered again.");
+		return;
+	}
+
+	NSError *error = nil;
+	MPRESTfull *rest = [[MPRESTfull alloc] init];
+	NSDictionary *update = [rest getSiteKeyUpdate:heldKeyHash error:&error];
+	if (error || !update) {
+		LogError(@"[SiteKey] Unable to get the new server public key: %@", error.localizedDescription);
+		return;
+	}
+
+	NSString *reason = nil;
+	MPCrypto *crypto = [[MPCrypto alloc] init];
+	if (![crypto siteKeyUpdateIsTrusted:update currentPublicKey:heldPEM reason:&reason]) {
+		LogError(@"[SiteKey] The new server public key was refused: %@", reason);
+		return;
+	}
+
+	NSString *newPEM = update[@"pubKey"];
+	NSData *newData = [newPEM dataUsingEncoding:NSUTF8StringEncoding];
+	[ad setServerPublicKey:newData];
+
+	// Read it back, the archive write does not report failure
+	NSData *stored = [[[AgentData alloc] init] getServerPublicKey];
+	if (![stored isEqualToData:newData]) {
+		LogError(@"[SiteKey] The new server public key could not be saved, restoring the previous key.");
+		[ad setServerPublicKey:heldData];
+		return;
+	}
+
+	LogInfo(@"[SiteKey] Server public key updated (%@ -> %@).", heldKeyHash, update[@"pubKeyHash"]);
 }
 
 - (void)updateGroupSettings:(NSDictionary *)settingRevisions

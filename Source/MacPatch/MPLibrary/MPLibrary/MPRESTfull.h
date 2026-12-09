@@ -45,6 +45,18 @@
 - (NSDictionary *)postClientCheckinData:(NSDictionary *)data error:(NSError **)error;
 
 /**
+ Fetch the active server public key (site key rotation).
+
+ Called when the check-in answer has checkSiteKeys = true. The server signs the new key with
+ the key this agent holds (sent as its hash), the caller must verify that before using it.
+
+ @param currentKeyHash MD5 hash of the server public key the agent holds now
+ @param error Error object
+ @return Dictionary with pubKey, pubKeyHash, signedBy and signature, nil on failure
+ */
+- (NSDictionary *)getSiteKeyUpdate:(NSString *)currentKeyHash error:(NSError **)error;
+
+/**
  Get the last checkin times for the agent
  Return  values are to different date objects
  

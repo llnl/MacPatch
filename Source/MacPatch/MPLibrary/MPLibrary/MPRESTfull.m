@@ -147,6 +147,38 @@
 }
 
 
+- (NSDictionary *)getSiteKeyUpdate:(NSString *)currentKeyHash error:(NSError **)error
+{
+    if (currentKeyHash.length == 0) {
+        if (error != NULL) {
+            *error = [NSError errorWithDomain:@"gov.llnl.mp.rest" code:400
+                                     userInfo:@{NSLocalizedDescriptionKey: @"Missing hash of the current server public key."}];
+        }
+        return nil;
+    }
+
+    NSError *err = nil;
+    NSString *urlPath = [MP_API_PREFIX @"/client/sitekey" stringByAppendingPathComponent:self.clientID];
+    urlPath = [urlPath stringByAppendingFormat:@"?hash=%@", currentKeyHash];
+    NSDictionary *result = [self getDataFromWS:urlPath error:&err];
+    if (err) {
+        if (error != NULL) *error = err;
+        return nil;
+    }
+
+    // {type: SiteKey, data: {pubKey, pubKeyHash, signedBy, signature}}
+    NSDictionary *data = [result isKindOfClass:[NSDictionary class]] ? result[@"data"] : nil;
+    if (![data isKindOfClass:[NSDictionary class]]) {
+        if (error != NULL) {
+            *error = [NSError errorWithDomain:@"gov.llnl.mp.rest" code:500
+                                     userInfo:@{NSLocalizedDescriptionKey: @"The server key answer was not understood."}];
+        }
+        return nil;
+    }
+
+    return data;
+}
+
 /**
  Get the last checkin times for the agent
  Return  values are to different date objects

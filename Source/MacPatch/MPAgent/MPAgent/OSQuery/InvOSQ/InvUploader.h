@@ -27,7 +27,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// Talks to /api/v5/inventory: capabilities, pack and results.
+/// Talks to /api/v6/inventory: capabilities, pack and results.
 @interface InvUploader : NSObject
 
 - (instancetype)initWithStore:(InvStateStore *)store spool:(InvSpool *)spool;

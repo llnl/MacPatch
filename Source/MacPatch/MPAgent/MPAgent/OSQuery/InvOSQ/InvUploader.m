@@ -27,7 +27,7 @@
 #import "MPHTTPRequest.h"
 #import "MPSettings.h"
 
-static NSString * const kInvAPIBase = @"/api/v5/inventory";
+static NSString * const kInvAPIBase = @"/api/v6/inventory";
 
 @interface InvUploader ()
 @property (nonatomic, strong) InvStateStore *store;

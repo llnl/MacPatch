@@ -13,6 +13,16 @@
 #import "MPDownloadManager.h"
 static const void *kMPHTTPRequestStateQueueKey = &kMPHTTPRequestStateQueueKey;
 #import <CommonCrypto/CommonHMAC.h>
+#import "MPCrypto.h"
+#import "AgentData.h"
+
+// /api/v6 responses carry a signature, see shared/response_signing.py on the server
+static NSString *const kMPSignedAPIPrefix  = @"/api/v6/";
+static NSString *const kMPServerPubKeyFile = @"/Library/Application Support/MacPatch/.keys/ServerPub.pem";
+
+// Set once any response has verified. From then on the server's "log" mode is ignored: an attacker
+// who can alter a response could otherwise add the header and switch enforcement off. Per process.
+static BOOL gMPResponseVerifiedOnce = NO;
 
 
 @interface MPHTTPRequest ()
@@ -298,6 +308,10 @@ static const void *kMPHTTPRequestStateQueueKey = &kMPHTTPRequestStateQueueKey;
 	[r setHeaderWithName:@"X-Agent-VER" value:settings.clientVer];
     [r setHeaderWithName:@"User-Agent" value:[NSString stringWithFormat:@"MacPatch/%@ (%@)", settings.clientVer, [[NSProcessInfo processInfo] processName]]];
     
+    NSDictionary *signingHeaders = [self signingHeadersForPath:urlPath];
+    [signingHeaders enumerateKeysAndObjectsUsingBlock:^(NSString *k, NSString *v, BOOL *stop) { [r setHeaderWithName:k value:v]; }];
+    NSString *requestNonce = signingHeaders[@"X-MP-Nonce"];
+    NSURL *requestURL = [NSURL URLWithString:url];
     
     __weak STHTTPRequest *wr = r;
     __block __typeof(self) weakSelf = self;
@@ -307,7 +321,8 @@ static const void *kMPHTTPRequestStateQueueKey = &kMPHTTPRequestStateQueueKey;
         __strong STHTTPRequest *sr = wr;
         if(sr == nil) return;
         
-        if (sr.responseStatus >= 200 && sr.responseStatus <= 299) {
+        if (sr.responseStatus >= 200 && sr.responseStatus <= 299 &&
+            [weakSelf responseIsAcceptable:sr.responseStatus headers:headers body:data method:@"GET" url:requestURL nonce:requestNonce]) {
             completion([[MPWSResult alloc] initWithJSONData:data], nil);
         } else {
             [weakSelf runASyncGET:urlPath completion:(void (^)(MPWSResult *result, NSError *error))completion];
@@ -390,6 +405,11 @@ static const void *kMPHTTPRequestStateQueueKey = &kMPHTTPRequestStateQueueKey;
     [r setHeaderWithName:@"X-API-TS" value:ts];
     [r setHeaderWithName:@"X-API-Signature" value:sg];
     
+    NSDictionary *signingHeaders = [self signingHeadersForPath:urlPath];
+    [signingHeaders enumerateKeysAndObjectsUsingBlock:^(NSString *k, NSString *v, BOOL *stop) { [r setHeaderWithName:k value:v]; }];
+    NSString *requestNonce = signingHeaders[@"X-MP-Nonce"];
+    NSURL *requestURL = [NSURL URLWithString:url];
+    
     __weak STHTTPRequest *wr = r;
     __block __typeof(self) weakSelf = self;
     
@@ -398,7 +418,8 @@ static const void *kMPHTTPRequestStateQueueKey = &kMPHTTPRequestStateQueueKey;
         __strong STHTTPRequest *sr = wr;
         if(sr == nil) return;
         
-        if (sr.responseStatus >= 200 && sr.responseStatus <= 299) {
+        if (sr.responseStatus >= 200 && sr.responseStatus <= 299 &&
+            [weakSelf responseIsAcceptable:sr.responseStatus headers:headers body:data method:@"POST" url:requestURL nonce:requestNonce]) {
             completion([[MPWSResult alloc] initWithJSONData:data], nil);
         } else {
             [weakSelf runASyncPOST:urlPath body:body completion:(void (^)(MPWSResult *result, NSError *error))completion];
@@ -837,6 +858,10 @@ static const void *kMPHTTPRequestStateQueueKey = &kMPHTTPRequestStateQueueKey;
         [request setValue:ts forHTTPHeaderField:@"X-API-TS"];
         [request setValue:sg forHTTPHeaderField:@"X-API-Signature"];
 
+        NSDictionary *signingHeaders = [self signingHeadersForPath:urlPath];
+        [signingHeaders enumerateKeysAndObjectsUsingBlock:^(NSString *k, NSString *v, BOOL *stop) { [request setValue:v forHTTPHeaderField:k]; }];
+        NSString *requestNonce = signingHeaders[@"X-MP-Nonce"];
+
         NSURLSessionConfiguration *sessionConfig = [NSURLSessionConfiguration defaultSessionConfiguration];
         sessionConfig.allowsCellularAccess = YES;
         sessionConfig.timeoutIntervalForRequest = self.requestTimeout;
@@ -862,6 +887,13 @@ static const void *kMPHTTPRequestStateQueueKey = &kMPHTTPRequestStateQueueKey;
         [task resume];
         dispatch_semaphore_wait(semaphore, DISPATCH_TIME_FOREVER);
         [session finishTasksAndInvalidate];
+
+        // A response that does not verify is a failed server, the next one is tried
+        if (code != 9999 && ![self responseIsAcceptable:code headers:respHeaders body:respData method:method url:url nonce:requestNonce]) {
+            code = 9999;
+            respHeaders = nil;
+            respData = nil;
+        }
 
         status = code;
         if (responseHeaders) *responseHeaders = respHeaders;
@@ -917,6 +949,10 @@ static const void *kMPHTTPRequestStateQueueKey = &kMPHTTPRequestStateQueueKey;
     [request setValue:[self generateTimeStampForSignature] forHTTPHeaderField:@"X-API-TS"];
     [request setValue:sg forHTTPHeaderField:@"X-API-Signature"];
     
+    NSDictionary *signingHeaders = [self signingHeadersForPath:[url path]];
+    [signingHeaders enumerateKeysAndObjectsUsingBlock:^(NSString *k, NSString *v, BOOL *stop) { [request setValue:v forHTTPHeaderField:k]; }];
+    NSString *requestNonce = signingHeaders[@"X-MP-Nonce"];
+    
     // Create session for request
     NSURLSessionConfiguration *sessionConfig = [NSURLSessionConfiguration defaultSessionConfiguration];
     sessionConfig.allowsCellularAccess = YES;
@@ -937,8 +973,12 @@ static const void *kMPHTTPRequestStateQueueKey = &kMPHTTPRequestStateQueueKey;
 		{
 			NSHTTPURLResponse *httpResponse = (NSHTTPURLResponse *)response;
 			statusCode = httpResponse.statusCode;
-			res = [[MPWSResult alloc] initWithJSONData:data];
-			res.statusCode = statusCode;
+			if ([self responseIsAcceptable:statusCode headers:httpResponse.allHeaderFields body:data method:@"GET" url:url nonce:requestNonce]) {
+				res = [[MPWSResult alloc] initWithJSONData:data];
+				res.statusCode = statusCode;
+			} else {
+				res = nil;
+			}
 		}
 		else
 		{
@@ -1005,6 +1045,10 @@ static const void *kMPHTTPRequestStateQueueKey = &kMPHTTPRequestStateQueueKey;
     [request setValue:[self generateTimeStampForSignature] forHTTPHeaderField:@"X-API-TS"];
     [request setValue:sg forHTTPHeaderField:@"X-API-Signature"];
     
+    NSDictionary *signingHeaders = [self signingHeadersForPath:[url path]];
+    [signingHeaders enumerateKeysAndObjectsUsingBlock:^(NSString *k, NSString *v, BOOL *stop) { [request setValue:v forHTTPHeaderField:k]; }];
+    NSString *requestNonce = signingHeaders[@"X-MP-Nonce"];
+    
     // Create session for request
     NSURLSessionConfiguration *sessionConfig = [NSURLSessionConfiguration defaultSessionConfiguration];
     sessionConfig.allowsCellularAccess = YES;
@@ -1026,8 +1070,12 @@ static const void *kMPHTTPRequestStateQueueKey = &kMPHTTPRequestStateQueueKey;
         {
             NSHTTPURLResponse *httpResponse = (NSHTTPURLResponse *)response;
             statusCode = httpResponse.statusCode;
-            res = [[MPWSResult alloc] initWithJSONData:data];
-            res.statusCode = statusCode;
+            if ([self responseIsAcceptable:statusCode headers:httpResponse.allHeaderFields body:data method:@"POST" url:url nonce:requestNonce]) {
+                res = [[MPWSResult alloc] initWithJSONData:data];
+                res.statusCode = statusCode;
+            } else {
+                res = nil;
+            }
         }
         else
         {
@@ -1046,6 +1094,85 @@ static const void *kMPHTTPRequestStateQueueKey = &kMPHTTPRequestStateQueueKey;
     [session finishTasksAndInvalidate];
     
     return res;
+}
+
+#pragma mark - Signed responses (/api/v6)
+
+/// The server public key this agent trusts: the stored key, else the key shipped in the package
+/// (a new agent has not registered yet, the registration code copies the file into AgentData).
+- (NSString *)trustedServerPublicKey
+{
+    NSData *stored = [[[AgentData alloc] init] getServerPublicKey];
+    if (stored.length == 0) {
+        stored = [NSData dataWithContentsOfFile:kMPServerPubKeyFile];
+    }
+    if (stored.length == 0) {
+        return nil;
+    }
+    return [[NSString alloc] initWithData:stored encoding:NSUTF8StringEncoding];
+}
+
+/// The extra headers a /api/v6 request needs (a fresh nonce, the hash of the key this agent holds), nil for any
+/// other path, those responses are not signed. The nonce is the value of X-MP-Nonce.
+- (NSDictionary<NSString *, NSString *> *)signingHeadersForPath:(NSString *)path
+{
+    if (![path hasPrefix:kMPSignedAPIPrefix]) {
+        return nil;
+    }
+    NSMutableDictionary *headers = [NSMutableDictionary dictionaryWithObject:[MPCrypto newRequestNonce] forKey:@"X-MP-Nonce"];
+    NSString *pem = [self trustedServerPublicKey];
+    NSString *hash = pem.length ? [[[MPCrypto alloc] init] siteKeyHash:pem] : nil;
+    if (hash.length) {
+        headers[@"X-MP-Key-Hash"] = hash;
+    }
+    return headers;
+}
+
+/// YES when the response may be used. Responses to /api/v6 requests must verify, anything else passes.
+/// A response that fails is logged and refused (the caller treats it like a failed server and tries the next).
+/// nonce is nil for requests that are not signed.
+- (BOOL)responseIsAcceptable:(NSInteger)status headers:(NSDictionary *)headers body:(NSData *)body
+                      method:(NSString *)method url:(NSURL *)url nonce:(NSString *)nonce
+{
+    if (nonce == nil) {
+        return YES;
+    }
+
+    NSString *mode = @"enforce";
+    NSString *reason = nil;
+    NSString *query = url.query ?: @"";
+    MPResponseCheck result = [[[MPCrypto alloc] init] checkResponseHeaders:headers status:status method:method
+                                                                       path:url.path query:query nonce:nonce
+                                                                       body:body publicKeyPEM:[self trustedServerPublicKey]
+                                                                       mode:&mode reason:&reason];
+    if (result == MPResponseCheckValid) {
+        @synchronized ([MPHTTPRequest class]) {
+            gMPResponseVerifiedOnce = YES;
+        }
+        return YES;
+    }
+
+    // The server's log mode is only honoured before any response has verified, it is a rollout aid.
+    // An attacker can add the header to a response they changed, so it never overrides a strict agent.
+    BOOL logOnly = NO;
+    if (result == MPResponseCheckInvalid) {
+        NSString *stated = nil;
+        for (id k in headers) {
+            if ([k isKindOfClass:[NSString class]] && [(NSString *)k caseInsensitiveCompare:@"X-MP-Verify-Mode"] == NSOrderedSame) {
+                stated = headers[k];
+            }
+        }
+        @synchronized ([MPHTTPRequest class]) {
+            logOnly = [stated isEqualToString:@"log"] && !gMPResponseVerifiedOnce;
+        }
+    }
+
+    if (logOnly) {
+        LogWarning(@"[Signature] Response for %@ %@ not verified (%@), accepted because the server is in log mode.", method, url.path, reason);
+        return YES;
+    }
+    LogError(@"[Signature] Response for %@ %@ refused: %@", method, url.path, reason);
+    return NO;
 }
 
 - (NSString *)generateTimeStampForSignature

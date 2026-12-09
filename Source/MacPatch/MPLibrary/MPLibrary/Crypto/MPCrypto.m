@@ -372,6 +372,279 @@ done:
     return @{@"privateKey":priKeyStr,@"publicKey":pubKeyStr};
 }
 
+#pragma mark Verify
+
+- (BOOL)verifySignature:(NSString *)aSignatureB64 forMessage:(NSString *)aMessage publicKeyPEM:(NSString *)aPublicKeyPEM
+{
+    if (aSignatureB64.length == 0 || aMessage == nil || aPublicKeyPEM.length == 0) {
+        return NO;
+    }
+
+    NSData *signature = [[NSData alloc] initWithBase64EncodedString:aSignatureB64 options:NSDataBase64DecodingIgnoreUnknownCharacters];
+    NSData *message = [aMessage dataUsingEncoding:NSUTF8StringEncoding];
+    if (signature.length == 0 || message == nil) {
+        return NO;
+    }
+
+    // SecKeyCreateWithData wants the bare key (PKCS#1 RSAPublicKey DER), not the PEM text.
+    NSString *pem = aPublicKeyPEM;
+    BOOL isSPKI = [pem rangeOfString:@"BEGIN PUBLIC KEY"].location != NSNotFound;
+    BOOL isPKCS1 = [pem rangeOfString:@"BEGIN RSA PUBLIC KEY"].location != NSNotFound;
+    if (!isSPKI && !isPKCS1) {
+        return NO;
+    }
+
+    NSString *body = [self stripAndEncodePEMKey:pem isPublic:YES];
+    body = [[body componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] componentsJoinedByString:@""];
+    NSData *der = [[NSData alloc] initWithBase64EncodedString:body options:0];
+    if (der.length == 0) {
+        return NO;
+    }
+
+    // A SubjectPublicKeyInfo wraps the PKCS#1 RSAPublicKey in a fixed 24 byte header:
+    //   30 82 LL LL                       SEQUENCE
+    //   30 0d 06 09 2a 86 48 86 f7 0d 01 01 01 05 00   AlgorithmIdentifier (rsaEncryption, NULL)
+    //   03 82 LL LL 00                    BIT STRING, 0 unused bits
+    // and the RSAPublicKey (30 82 ...) follows. The header bytes are checked, not assumed, so
+    // anything that is not an RSA key of 2048 bits or more (a 2 byte length) returns NO.
+    if (isSPKI) {
+        static const uint8_t rsaAlgorithm[] = { 0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00 };
+        const NSUInteger headerLen = 24;
+        const uint8_t *b = der.bytes;
+        if (der.length <= headerLen + 4 ||
+            b[0] != 0x30 || b[1] != 0x82 ||
+            memcmp(b + 4, rsaAlgorithm, sizeof(rsaAlgorithm)) != 0 ||
+            b[19] != 0x03 || b[20] != 0x82 || b[23] != 0x00 ||
+            b[24] != 0x30) {
+            return NO;
+        }
+        der = [der subdataWithRange:NSMakeRange(headerLen, der.length - headerLen)];
+    }
+
+    NSDictionary *attrs = @{ (__bridge id)kSecAttrKeyType: (__bridge id)kSecAttrKeyTypeRSA,
+                             (__bridge id)kSecAttrKeyClass: (__bridge id)kSecAttrKeyClassPublic };
+    CFErrorRef cfErr = NULL;
+    SecKeyRef key = SecKeyCreateWithData((__bridge CFDataRef)der, (__bridge CFDictionaryRef)attrs, &cfErr);
+    if (cfErr) CFRelease(cfErr);
+    if (key == NULL) {
+        return NO;
+    }
+
+    cfErr = NULL;
+    BOOL valid = SecKeyVerifySignature(key, kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA1,
+                                       (__bridge CFDataRef)message, (__bridge CFDataRef)signature, &cfErr);
+    if (cfErr) CFRelease(cfErr);
+    CFRelease(key);
+    return valid;
+}
+
+- (NSString *)siteKeyHash:(NSString *)aPublicKeyPEM
+{
+    NSData *data = [aPublicKeyPEM dataUsingEncoding:NSUTF8StringEncoding];
+    if (data == nil) {
+        return nil;
+    }
+    // MD5 is only the fingerprint the server already uses for mp_site_keys.pubKeyHash. Trust comes
+    // from the RSA signature in siteKeyUpdateIsTrusted, not from this hash.
+    unsigned char digest[CC_MD5_DIGEST_LENGTH];
+    #pragma clang diagnostic push
+    #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    CC_MD5(data.bytes, (CC_LONG)data.length, digest);
+    #pragma clang diagnostic pop
+    NSMutableString *hex = [NSMutableString stringWithCapacity:CC_MD5_DIGEST_LENGTH * 2];
+    for (int i = 0; i < CC_MD5_DIGEST_LENGTH; i++) {
+        [hex appendFormat:@"%02x", digest[i]];
+    }
+    return hex;
+}
+
+- (BOOL)siteKeyUpdateIsTrusted:(NSDictionary *)update currentPublicKey:(NSString *)currentPublicKeyPEM reason:(NSString **)reason
+{
+    #define REFUSE(text) do { if (reason != NULL) *reason = (text); return NO; } while (0)
+
+    NSString *newKey = [update[@"pubKey"] isKindOfClass:[NSString class]] ? update[@"pubKey"] : nil;
+    NSString *newHash = [update[@"pubKeyHash"] isKindOfClass:[NSString class]] ? update[@"pubKeyHash"] : nil;
+    NSString *signature = [update[@"signature"] isKindOfClass:[NSString class]] ? update[@"signature"] : nil;
+    if (newKey.length == 0 || newHash.length == 0 || signature.length == 0) {
+        REFUSE(@"The server key update is missing pubKey, pubKeyHash or signature.");
+    }
+    if (currentPublicKeyPEM.length == 0) {
+        REFUSE(@"The agent has no server public key to verify the update with.");
+    }
+
+    // The key arrived intact
+    NSString *calculated = [self siteKeyHash:newKey];
+    if (calculated == nil || [calculated caseInsensitiveCompare:newHash] != NSOrderedSame) {
+        REFUSE(@"The new server public key does not match its hash.");
+    }
+
+    // Nothing to do when it is the key the agent already holds
+    if ([[self siteKeyHash:currentPublicKeyPEM] caseInsensitiveCompare:newHash] == NSOrderedSame) {
+        REFUSE(@"The agent already holds this server public key.");
+    }
+
+    // The key is vouched for by the key the agent already trusts
+    NSString *signedText = [NSString stringWithFormat:@"%@:%@", newHash, newKey];
+    if (![self verifySignature:signature forMessage:signedText publicKeyPEM:currentPublicKeyPEM]) {
+        REFUSE(@"The new server public key was not signed by the key the agent holds.");
+    }
+
+    #undef REFUSE
+    return YES;
+}
+
+#pragma mark - Signed API responses (/api/v6)
+
++ (NSString *)newRequestNonce
+{
+    // 32 characters from SecRandomCopyBytes, the server accepts 16 to 128 of A-Za-z0-9+/=_-
+    static NSString *const alphabet = @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    uint8_t bytes[32];
+    if (SecRandomCopyBytes(kSecRandomDefault, sizeof(bytes), bytes) != errSecSuccess) {
+        return [[NSUUID UUID].UUIDString stringByReplacingOccurrencesOfString:@"-" withString:@""];
+    }
+    NSMutableString *out = [NSMutableString stringWithCapacity:sizeof(bytes)];
+    for (size_t i = 0; i < sizeof(bytes); i++) {
+        [out appendFormat:@"%C", [alphabet characterAtIndex:bytes[i] % alphabet.length]];
+    }
+    return out;
+}
+
++ (NSData *)signedResponseString:(NSInteger)status method:(NSString *)method path:(NSString *)path query:(NSString *)query
+                           nonce:(NSString *)nonce keyHash:(NSString *)keyHash mode:(NSString *)mode body:(NSData *)body
+{
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    NSData *bodyData = body ?: [NSData data];
+    CC_SHA256(bodyData.bytes, (CC_LONG)bodyData.length, digest);
+    NSMutableString *bodyHex = [NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH * 2];
+    for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) {
+        [bodyHex appendFormat:@"%02x", digest[i]];
+    }
+
+    NSArray<NSString *> *fields = @[ [NSString stringWithFormat:@"%ld", (long)status],
+                                     (method ?: @"").uppercaseString, path ?: @"", query ?: @"",
+                                     nonce ?: @"", keyHash ?: @"", mode ?: @"", bodyHex ];
+    NSMutableData *out = [NSMutableData dataWithData:[@"MPv6\n" dataUsingEncoding:NSUTF8StringEncoding]];
+    for (NSString *field in fields) {
+        NSData *raw = [field dataUsingEncoding:NSUTF8StringEncoding] ?: [NSData data];
+        [out appendData:[[NSString stringWithFormat:@"%lu:", (unsigned long)raw.length] dataUsingEncoding:NSUTF8StringEncoding]];
+        [out appendData:raw];
+        [out appendData:[@"\n" dataUsingEncoding:NSUTF8StringEncoding]];
+    }
+    return out;
+}
+
+/// The bare PKCS#1 RSAPublicKey DER of a PEM key (SubjectPublicKeyInfo or RSA PUBLIC KEY), nil when it is anything else.
+- (NSData *)rsaPublicKeyDER:(NSString *)aPublicKeyPEM
+{
+    BOOL isSPKI = [aPublicKeyPEM rangeOfString:@"BEGIN PUBLIC KEY"].location != NSNotFound;
+    BOOL isPKCS1 = [aPublicKeyPEM rangeOfString:@"BEGIN RSA PUBLIC KEY"].location != NSNotFound;
+    if (!isSPKI && !isPKCS1) {
+        return nil;
+    }
+    NSString *body = [self stripAndEncodePEMKey:aPublicKeyPEM isPublic:YES];
+    body = [[body componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] componentsJoinedByString:@""];
+    NSData *der = [[NSData alloc] initWithBase64EncodedString:body options:0];
+    if (der.length == 0) {
+        return nil;
+    }
+    if (isSPKI) {
+        // Same strict header check as verifySignature:, see the comment there
+        static const uint8_t rsaAlgorithm[] = { 0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00 };
+        const NSUInteger headerLen = 24;
+        const uint8_t *b = der.bytes;
+        if (der.length <= headerLen + 4 ||
+            b[0] != 0x30 || b[1] != 0x82 ||
+            memcmp(b + 4, rsaAlgorithm, sizeof(rsaAlgorithm)) != 0 ||
+            b[19] != 0x03 || b[20] != 0x82 || b[23] != 0x00 ||
+            b[24] != 0x30) {
+            return nil;
+        }
+        der = [der subdataWithRange:NSMakeRange(headerLen, der.length - headerLen)];
+    }
+    return der;
+}
+
+- (BOOL)verifyResponseSignature:(NSString *)signatureB64 signedString:(NSData *)signedString publicKeyPEM:(NSString *)publicKeyPEM
+{
+    if (signatureB64.length == 0 || signedString.length == 0 || publicKeyPEM.length == 0) {
+        return NO;
+    }
+    NSData *signature = [[NSData alloc] initWithBase64EncodedString:signatureB64 options:NSDataBase64DecodingIgnoreUnknownCharacters];
+    NSData *der = [self rsaPublicKeyDER:publicKeyPEM];
+    if (signature.length == 0 || der == nil) {
+        return NO;
+    }
+
+    NSDictionary *attrs = @{ (__bridge id)kSecAttrKeyType: (__bridge id)kSecAttrKeyTypeRSA,
+                             (__bridge id)kSecAttrKeyClass: (__bridge id)kSecAttrKeyClassPublic };
+    CFErrorRef cfErr = NULL;
+    SecKeyRef key = SecKeyCreateWithData((__bridge CFDataRef)der, (__bridge CFDictionaryRef)attrs, &cfErr);
+    if (cfErr) CFRelease(cfErr);
+    if (key == NULL) {
+        return NO;
+    }
+    cfErr = NULL;
+    BOOL valid = SecKeyVerifySignature(key, kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA256,
+                                       (__bridge CFDataRef)signedString, (__bridge CFDataRef)signature, &cfErr);
+    if (cfErr) CFRelease(cfErr);
+    CFRelease(key);
+    return valid;
+}
+
+/// A response header value, looked up without regard to case (HTTP header names are case-insensitive).
+static NSString *MPHeaderValue(NSDictionary *headers, NSString *name)
+{
+    for (id key in headers) {
+        if ([key isKindOfClass:[NSString class]] && [(NSString *)key caseInsensitiveCompare:name] == NSOrderedSame) {
+            id value = headers[key];
+            return [value isKindOfClass:[NSString class]] ? value : nil;
+        }
+    }
+    return nil;
+}
+
+- (MPResponseCheck)checkResponseHeaders:(NSDictionary *)headers status:(NSInteger)status method:(NSString *)method
+                                   path:(NSString *)path query:(NSString *)query nonce:(NSString *)nonce
+                                   body:(NSData *)body publicKeyPEM:(NSString *)publicKeyPEM
+                                   mode:(NSString **)mode reason:(NSString **)reason
+{
+    #define REFUSE(text) do { if (reason != NULL) *reason = (text); return MPResponseCheckInvalid; } while (0)
+    if (mode != NULL) *mode = @"enforce";
+
+    if (publicKeyPEM.length == 0) {
+        if (reason != NULL) *reason = @"The agent has no readable server public key.";
+        return MPResponseCheckNoKey;
+    }
+
+    NSString *signature = MPHeaderValue(headers, @"X-MP-Signature");
+    NSString *keyHash = MPHeaderValue(headers, @"X-MP-Key-Hash");
+    NSString *stated = MPHeaderValue(headers, @"X-MP-Verify-Mode");
+    if (signature.length == 0 || keyHash.length == 0 || stated.length == 0) {
+        REFUSE(@"The response is not signed.");
+    }
+    if (![stated isEqualToString:@"enforce"] && ![stated isEqualToString:@"log"]) {
+        REFUSE(@"The response has an unknown verify mode.");
+    }
+
+    // The server signs with the key whose hash the agent sent. If it answers with another one the
+    // agent does not hold it, so there is nothing it can check against.
+    NSString *held = [self siteKeyHash:publicKeyPEM];
+    if (held == nil || [held caseInsensitiveCompare:keyHash] != NSOrderedSame) {
+        REFUSE(@"The response was signed with a different server key than the one this agent holds.");
+    }
+
+    NSData *signedString = [MPCrypto signedResponseString:status method:method path:path query:query
+                                                    nonce:nonce keyHash:keyHash mode:stated body:body];
+    if (![self verifyResponseSignature:signature signedString:signedString publicKeyPEM:publicKeyPEM]) {
+        REFUSE(@"The response signature does not verify.");
+    }
+
+    if (mode != NULL) *mode = stated;
+    #undef REFUSE
+    return MPResponseCheckValid;
+}
+
 #pragma mark Misc
 
 - (NSString *)stripAndEncodePEMKey:(NSString *)aKey isPublic:(BOOL)aPublic
