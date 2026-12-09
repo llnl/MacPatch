@@ -39,6 +39,7 @@ import pwd
 import grp
 import shutil
 import json
+import secrets
 import getpass
 import subprocess
 import types
@@ -65,7 +66,6 @@ MP_SRV_BASE		= MP_BASE+"/Server"
 MP_SRV_APPS		= MP_SRV_BASE+"/apps"
 MP_SRV_ETC		= MP_SRV_BASE+"/etc"
 MP_FLASK_FILE	= MP_SRV_BASE+"/apps/config.cfg"
-MP_CONF_FILE	= MP_SRV_BASE+"/etc/siteconfig.json"
 MP_SRVC_FILE	= MP_SRV_BASE+"/etc/.mpservices.json"
 
 MP_FLASK_GLOBAL		= '.mpglobal'
@@ -457,11 +457,7 @@ def setupServices():
 	print("")
 	webService = input('Enable Web Services [%s]' % _WEBSERVICES)
 	webService = webService or _WEBSERVICES
-	jData = readJSON(MP_CONF_FILE)
 	if webService.lower() == 'y':
-
-		jData['settings']['services']['mpwsl'] = True
-		jData['settings']['services']['mpapi'] = True
 
 		if os_type == 'Darwin':
 			if 'gov.llnl.mp.py.api.plist' not in srvsList:
@@ -479,11 +475,6 @@ def setupServices():
 			srvsList.append('MPAPI')
 			linkStartupScripts('MPCeleryWorker')
 			srvsList.append('MPCeleryWorker')
-	else:
-		jData['settings']['services']['mpwsl'] = False
-		jData['settings']['services']['mpapi'] = False
-
-	writeJSON(jData,MP_CONF_FILE)
 
 	# Web Admin Console
 
@@ -491,10 +482,7 @@ def setupServices():
 	print("")
 	adminConsole = input('Enable Admin Console Application [%s]' % _ADMINCONSOLE)
 	adminConsole = adminConsole or _ADMINCONSOLE
-	jData = readJSON(MP_CONF_FILE)
 	if adminConsole.lower() == 'y':
-
-		jData['settings']['services']['console'] = True
 
 		if os_type == 'Darwin':
 			if 'gov.llnl.mp.py.console.plist' not in srvsList:
@@ -509,11 +497,6 @@ def setupServices():
 			linkStartupScripts('MPCeleryBeat')   # the one Celery beat for the API workers, see MPCeleryBeat.service
 			srvsList.append('MPCeleryBeat')
 
-	else:
-
-		jData['settings']['services']['console'] = False
-
-	writeJSON(jData,MP_CONF_FILE)
 
 	# Content Sync
 	_CONTENT = 'Y' if masterType else 'N'
@@ -736,21 +719,6 @@ class MPLdap:
 
 class MPConfigDefaults:
 
-	def __init__(self):
-		MPConfigDefaults.config_file = MP_CONF_FILE
-
-	def loadConfig(self):
-		config = {}
-		try:
-			fd = open(MPConfigDefaults.config_file, 'r+')
-			config = json.load(fd)
-			fd.close()
-		except:
-			print('COULD NOT LOAD:', MPConfigDefaults.config_file)
-			exit(1)
-
-		return config
-
 	def genServerKeys(self):
 		new_key = rsa.generate_private_key(public_exponent=65537, key_size=4096)
 		private_key = new_key.private_bytes(
@@ -764,44 +732,44 @@ class MPConfigDefaults:
 		)
 		return private_key, public_key
 
-	def writeConfig(self, config):
-		print("Writing configuration data to file ...")
-		with open(MPConfigDefaults.config_file, "w") as outfile:
-			json.dump(config, outfile, indent=4)
-
 	def genConfigDefaults(self):
+		"""
+		Server key files, the API key and the inventory directory. These are .mpglobal
+		settings (they used to be in etc/siteconfig.json). Existing values are kept.
+		"""
 		print("Loading initial configuration data ...")
-		conf = self.loadConfig()
-
-		# Paths
-		conf["settings"]["paths"]["base"] = MP_SRV_BASE
-		conf["settings"]["paths"]["content"] = MP_SRV_CONT
-
-		# Inventory
-		conf["settings"]["server"]["inventory_dir"] = MP_INV_DIR
+		conf = readDotConfig(MP_FLASK_GLOBAL)
+		new_conf = {}
 
 		# Server Keys
 		if not os.path.exists(MP_SRV_KEYS):
 			os.makedirs(MP_SRV_KEYS)
 
 		print("Generating server keys ...")
-		pub_key = MP_SRV_KEYS + "/server_pub.pem"
-		pri_key = MP_SRV_KEYS + "/server_pri.pem"
+		pub_key = conf.get('MP_SERVER_PUB_KEY') or MP_SRV_KEYS + "/server_pub.pem"
+		pri_key = conf.get('MP_SERVER_PRI_KEY') or MP_SRV_KEYS + "/server_pri.pem"
 		if not os.path.exists(pub_key) and not os.path.exists(pri_key):
-			if conf["settings"]["server"]["autoGenServerKeys"]:
-				rsaKeys = self.genServerKeys()
-				with open(pri_key, 'wb') as the_pri_file:
-					the_pri_file.write(rsaKeys[0])
-				with open(pub_key, 'wb') as the_pub_file:
-					the_pub_file.write(rsaKeys[1])
-				conf["settings"]["server"]["priKey"] = pri_key
-				conf["settings"]["server"]["pubKey"] = pub_key
+			rsaKeys = self.genServerKeys()
+			with open(pri_key, 'wb') as the_pri_file:
+				the_pri_file.write(rsaKeys[0])
+			os.chmod(pri_key, 0o600)
+			with open(pub_key, 'wb') as the_pub_file:
+				the_pub_file.write(rsaKeys[1])
 		else:
 			print("Server RSA Keys already exist.")
+		new_conf['MP_SERVER_PRI_KEY'] = pri_key
+		new_conf['MP_SERVER_PUB_KEY'] = pub_key
+
+		# Inventory
+		new_conf['MP_INVENTORY_DIR'] = conf.get('MP_INVENTORY_DIR') or MP_INV_DIR
+
+		# API key, random unless one is already set (it must match MPSUSPatchSync on every server)
+		if not conf.get('MP_API_KEY'):
+			print("Generating API key ...")
+			new_conf['MP_API_KEY'] = secrets.token_hex(24)
 
 		print("Write MPConfigDefaults")
-		print(conf["settings"]["server"])
-		self.writeConfig(conf)
+		saveDotConfig(MP_FLASK_GLOBAL, new_conf)
 
 	def configAgentRequirements(self):
 		_new_conf = {}
@@ -817,6 +785,11 @@ class MPConfigDefaults:
 		verify_signature = input("Verify request signatures [Y]?:").upper() or "Y"
 		print("")
 		print("")
+		print("/api/v6 responses are signed and the agent checks the signature. Enforce refuses a response")
+		print("that does not verify. Log only accepts it and logs it, use that while rolling out new agents.")
+		response_mode = input("Response signatures, (E)nforce or (L)og only [E]?:").upper() or "E"
+		print("")
+		print("")
 		save_answer = input("Would you like the save these settings [Y]?:").upper() or "Y"
 		if save_answer == "Y":
 			if verify_clientid == "Y":
@@ -828,6 +801,8 @@ class MPConfigDefaults:
 				_new_conf['REQUIRE_SIGNATURES'] = 'yes'
 			else:
 				_new_conf['REQUIRE_SIGNATURES'] = 'no'
+
+			_new_conf['RESPONSE_SIGNATURE_MODE'] = 'log' if response_mode.startswith("L") else 'enforce'
 
 			saveDotConfig(MP_FLASK_API,_new_conf)
 		else:

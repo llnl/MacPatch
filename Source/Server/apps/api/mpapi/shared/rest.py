@@ -17,7 +17,7 @@ from flask import request, current_app
 from mpapi.mputil import isValidClientID, isValidSignature, signData
 from mpapi.mplogger import log_Info, log_Error
 
-__all__ = ['client_endpoint', 'ok', 'fail', 'signed']
+__all__ = ['client_endpoint', 'ok', 'fail', 'signed', 'typed']
 
 
 def ok(result=None, code=200, errormsg='none'):
@@ -35,6 +35,14 @@ def signed(rtype, data, code=200):
 	body, code = ok({'type': rtype, 'data': data}, code=code)
 	body['signature'] = signData(data if isinstance(data, str) else json.dumps(data))
 	return body, code
+
+
+def typed(rtype, data, code=200):
+	"""
+	Typed payload for /api/v6: result {'type': rtype, 'data': data}. No signature key, every /api/v6
+	response is signed as a whole (shared/response_signing.py).
+	"""
+	return ok({'type': rtype, 'data': data}, code=code)
 
 
 def _signature_ok(resource, client_id):

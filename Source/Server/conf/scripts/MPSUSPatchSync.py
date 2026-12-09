@@ -78,12 +78,13 @@ import hashlib
 import plistlib
 import fnmatch
 import simplejson
+from dotenv import dotenv_values
 
 MP_SRV_BASE  = "/opt/MacPatch/Server"
 logFileName  = "MPSUSPatchSync.log"
 logFile      = MP_SRV_BASE+"/logs/"+logFileName
 loaderConf   = MP_SRV_BASE+"/etc/patchloader.json"
-siteConf     = MP_SRV_BASE+"/etc/siteconfig.json"
+mpGlobalFile = MP_SRV_BASE+"/apps/.mpglobal"
 
 # Define logging for global use
 logger = logging.getLogger('MPSUSPatchSync')
@@ -93,7 +94,15 @@ if not os.path.exists(_par_dir):
     print("Changing log file location to " + logFile)
 
 # Variables That Can be Changed
-wsPostKey       = '123456' # Ref from siteconfig.json settings->server->apiKey
+# The API key is MP_API_KEY in .mpglobal (or the environment), it must match the API server's key.
+def readAPIKey():
+    key = os.environ.get('MP_API_KEY')
+    if not key and os.path.exists(mpGlobalFile):
+        # Same parser the API and Console use, so quoting behaves the same
+        key = dotenv_values(mpGlobalFile).get('MP_API_KEY')
+    return key.strip() if key else None
+
+wsPostKey       = readAPIKey()
 
 # Do not Change
 susConfig = {}
@@ -194,6 +203,10 @@ def postDataToWebService(patches, config):
 
     dt      = datetime.datetime.now()
     dts     = "%s%s%s%s%s" % (dt.year, dt.month, dt.day, dt.hour, dt.minute)
+    if not wsPostKey:
+        logger.error("MP_API_KEY is not set in " + mpGlobalFile + ", unable to post patch data.")
+        print("MP_API_KEY is not set in " + mpGlobalFile)
+        return
     apiKey  = createWSApiKeyHash(wsPostKey,dts)
     _url    = httpPrefix + "://" + str(config['MPServerAddress']) + ":" + str(config['MPServerPort']) + wsPostAPIURI
     logger.debug("Post URL: "+ _url)

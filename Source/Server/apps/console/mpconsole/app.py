@@ -116,8 +116,6 @@ def create_app(config_object=Config):
 		return dict(patchGroupCount=patchGroupCount, clientCount=clientCount, intune=enableIntune,
 					user_prefs=prefs_for_user())
 
-	read_siteconfig_server_data(app)
-
 	# MDM Schema Setup
 	if app.config['ENABLE_INTUNE']:
 		# Read Schema File and Store In App Var
@@ -219,6 +217,9 @@ def register_blueprints(app):
 	from .console import console as console_blueprint
 	app.register_blueprint(console_blueprint, url_prefix='/console')
 
+	from .settings import settings as settings_blueprint
+	app.register_blueprint(settings_blueprint, url_prefix='/settings')
+
 	from .test import test as test_blueprint
 	app.register_blueprint(test_blueprint, url_prefix='/test')
 
@@ -278,20 +279,6 @@ def setup_logging(app):
 Global
 ----------------------------------------------------------------
 '''
-def read_siteconfig_server_data(app):
-	# siteconfig.json is read once at startup, mputil.return_data_for_root_key reads
-	# from MP_SETTINGS. Restart the console after changing siteconfig.json.
-	app.config['MP_SETTINGS'] = {}
-	_file = app.config['SITECONFIG_FILE'].strip()
-	try:
-		with open(_file) as data_file:
-			data = json.load(data_file)
-	except (OSError, ValueError) as e:
-		app.logger.error(f"Unable to read site config file {_file}: {e}")
-		return
-
-	app.config['MP_SETTINGS'] = data.get('settings', {})
-
 @cache.cached(timeout=60, key_prefix='mp_base_counts')
 def baseCounts():
 	# Patch group & client counts shown on every page, cached so each page render

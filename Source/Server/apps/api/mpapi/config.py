@@ -86,8 +86,6 @@ class Config(object):
 	DEBUG               	= False
 	TESTING             	= False
 
-	SITECONFIG_FILE			= os.environ.get('SITECONFIG_FILE') or '/opt/MacPatch/Server/etc/siteconfig.json'
-
 	# Web Server Options
 	# Use 127.0.0.1 and port 3601, NGINX will be the outward facing
 	# avenue for clients to communicate.
@@ -138,7 +136,13 @@ class Config(object):
 	LOG_FILE 			= LOGGING_LOCATION + '/' + LOG_FILE_NAME
 
 	# MacPatch App Options
-	SITECONFIG_FILE         	= '/opt/MacPatch/Server/etc/siteconfig.json'
+	# Server settings, set in .mpglobal. These replaced etc/siteconfig.json.
+	# MP_API_KEY has no default: the SUS patch post endpoint refuses requests until it is set.
+	MP_API_KEY					= os.environ.get('MP_API_KEY') or ''
+	MP_INVENTORY_DIR			= os.environ.get('MP_INVENTORY_DIR') or MP_SRV_DIR+'/InvData'
+	# /api/v6 responses are always signed. This is what the agent does when a signature does not verify:
+	# enforce (default) refuses the response, log only logs it (a rollout aid). Set RESPONSE_SIGNATURE_MODE=log in .mpapi.
+	RESPONSE_SIGNATURE_MODE		= 'log' if (os.environ.get('RESPONSE_SIGNATURE_MODE') or 'enforce').strip().lower() == 'log' else 'enforce'
 	VERIFY_CLIENTID         	= as_bool(os.environ.get('VERIFY_CLIENTID') or 'no')
 	CLIENTID_ZERO 				= as_bool(os.environ.get('CLIENTID_ZERO') or 'yes')
 	REQUIRE_SIGNATURES      	= as_bool(os.environ.get('REQUIRE_SIGNATURES') or 'no')

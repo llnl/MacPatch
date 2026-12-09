@@ -66,7 +66,6 @@ gKeepFiles = False
 MP_SRV_BASE	= "/opt/MacPatch/Server"
 MP_FLASK_FILE	= MP_SRV_BASE+"/apps/.mpglobal"
 invFilesDir	= MP_SRV_BASE+"/InvData/files"
-confFile	= MP_SRV_BASE+"/etc/siteconfig.json"
 # Logging
 logName		= "MPInventory"
 logFile		= MP_SRV_BASE+"/logs/MPInventory.log"

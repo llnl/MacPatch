@@ -77,15 +77,15 @@ def _processDirect(client_id, inv):
 
 def _stageFile(client_id, inv):
 	"""Save the table as a .mpd file for MPInventoryD. Returns (success, http code, message)."""
-	server_config = current_app.config['MP_SETTINGS']['server']
-	if 'inventory_dir' not in server_config:
-		log_Error('[Inventory] Inventory directory object not found in config.')
-		return False, 412, 'Inventory directory object not found in config.'
+	inventory_dir = current_app.config.get('MP_INVENTORY_DIR')
+	if not inventory_dir:
+		log_Error('[Inventory] MP_INVENTORY_DIR is not set.')
+		return False, 412, 'Inventory directory is not configured.'
 
 	# Table, fields and client ID are checked here (cheap); the rows are checked when loaded.
 	core.stamp_client(inv, client_id)
 
-	file_dir = os.path.join(server_config['inventory_dir'], 'files')
+	file_dir = os.path.join(inventory_dir, 'files')
 	os.makedirs(file_dir, exist_ok=True)
 
 	name = '%s_%s_%s.mpd' % (datetime.now().strftime('%Y%m%d%H%M%S'), inv['table'], client_id)

@@ -19,7 +19,6 @@ def create_app(config_object=Config):
 	
 	# Read-in Config Data
 	app.config.from_object(config_object)
-	read_siteconfig_server_data(app)
 	setup_logging(app)
 
 	# Add teardown_request to the app, here we ensure the db session is removed after the
@@ -55,6 +54,12 @@ def create_app(config_object=Config):
 	register_blueprints(app)
 
 	@app.before_request
+	def refresh_saved_settings():
+		# Settings saved in the Console override .mpglobal, see settings_overlay.py
+		from mpapi import settings_overlay
+		settings_overlay.refresh(app)
+
+	@app.before_request
 	def only_supported_agents():
 		req = request.environ
 		pathInfo = req['PATH_INFO']
@@ -76,26 +81,6 @@ def create_app(config_object=Config):
 						break
 
 	return app
-
-def read_siteconfig_server_data(app):
-
-	data = {}
-	if os.path.exists(app.config['SITECONFIG_FILE'].strip()):
-		try:
-			with open(app.config['SITECONFIG_FILE'].strip()) as data_file:
-				data = json.load(data_file)
-
-		except OSError:
-			print('Well darn.')
-			return
-
-	else:
-		print(("Error, could not open file " + app.config['SITECONFIG_FILE'].strip()))
-		return
-
-	if "settings" in data:
-		app.config['MP_SETTINGS'] = data['settings']
-		return
 
 def register_extensions(app):
 	# One shared TLS context for the MySQL connections, see dbtls.py
@@ -224,6 +209,31 @@ def register_blueprints(app):
 	app.register_blueprint(bp_software_5, url_prefix='/api/v5')
 	from .status_5 import status_5 as bp_status_5
 	app.register_blueprint(bp_status_5, url_prefix='/api/v5')
+
+	# /api/v6: the next baseline. The same routes as /api/v5 (kept as separate *_6 packages so v6 can
+	# grow on its own), every response is signed, see shared/response_signing.py. Once all agents use
+	# /api/v6 the older blueprints above can be removed.
+	from .agent_6 import agent_6 as bp_agent_6
+	app.register_blueprint(bp_agent_6, url_prefix='/api/v6')
+	from .aws_6 import aws_6 as bp_aws_6
+	app.register_blueprint(bp_aws_6, url_prefix='/api/v6')
+	from .checkin_6 import checkin_6 as bp_checkin_6
+	app.register_blueprint(bp_checkin_6, url_prefix='/api/v6')
+	from .inventory_6 import inventory_6 as bp_inventory_6
+	app.register_blueprint(bp_inventory_6, url_prefix='/api/v6')
+	from .patches_6 import patches_6 as bp_patches_6
+	app.register_blueprint(bp_patches_6, url_prefix='/api/v6')
+	from .provisioning_6 import provisioning_6 as bp_provisioning_6
+	app.register_blueprint(bp_provisioning_6, url_prefix='/api/v6')
+	from .register_6 import register_6 as bp_register_6
+	app.register_blueprint(bp_register_6, url_prefix='/api/v6')
+	from .software_6 import software_6 as bp_software_6
+	app.register_blueprint(bp_software_6, url_prefix='/api/v6')
+	from .status_6 import status_6 as bp_status_6
+	app.register_blueprint(bp_status_6, url_prefix='/api/v6')
+
+	from .shared import response_signing
+	response_signing.init_app(app)
 
 class OwnedWatchedFileHandler(logging.handlers.WatchedFileHandler):
 	'''

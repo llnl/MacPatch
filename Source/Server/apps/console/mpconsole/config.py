@@ -148,7 +148,10 @@ class Config(object):
 	PERMANENT_SESSION_LIFETIME	= timedelta(minutes=SESSION_TIMEOUT_MINUTES)
 
 	# MacPatch App Options
-	SITECONFIG_FILE     = MP_SRV_DIR+'/etc/siteconfig.json'
+	# Server key files, only read by the add-site-keys / reset-site-keys commands and
+	# populate-db to load the keys into mp_site_keys. At runtime the API uses the table.
+	MP_SERVER_PRI_KEY   = os.environ.get('MP_SERVER_PRI_KEY') or MP_SRV_DIR+'/etc/keys/server_pri.pem'
+	MP_SERVER_PUB_KEY   = os.environ.get('MP_SERVER_PUB_KEY') or MP_SRV_DIR+'/etc/keys/server_pub.pem'
 	CONTENT_DIR         = MP_ROOT_DIR+'/Content'
 	AGENT_CONTENT_DIR   = MP_ROOT_DIR+'/Content/Web/clients'
 	PATCH_CONTENT_DIR   = MP_ROOT_DIR+'/Content/Web/patches'

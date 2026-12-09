@@ -220,6 +220,17 @@ class MpSiteKeys(CommonBase):
 	request_new_key = Column(Integer, nullable=True, server_default='0')
 	mdate = Column(DateTime, nullable=True, server_default='1970-01-01 00:00:00')
 
+# mp_settings
+# Server settings edited in Admin -> Settings. A value here overrides the same name in .mpglobal.
+# Secrets (SECRET_KEY, DB_PASS, ...) are never stored here, they stay in .mpglobal.
+class MpSettings(CommonBase):
+	__tablename__ = 'mp_settings'
+
+	rid = Column(BigInteger, primary_key=True, nullable=False, autoincrement=True)
+	name = Column(String(100), nullable=False, unique=True)
+	value = Column(String(1000), nullable=False, server_default='')
+	mdate = Column(DateTime, nullable=True, server_default='1970-01-01 00:00:00')
+
 # mp_server_log_req
 class MpServerLogReq(CommonBase):
 	__tablename__ = 'mp_server_log_req'

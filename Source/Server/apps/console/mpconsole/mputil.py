@@ -129,17 +129,6 @@ def generate_jwt_token(expiration_minutes=5):
 		log_Error('[generate_jwt_token] Failed to generate token: {}'.format(str(e)))
 		return None
 
-def return_data_for_root_key(key):
-	# Returns settings[key] from siteconfig.json, or None if it is missing.
-	# siteconfig.json is read once at startup (app.read_siteconfig_server_data),
-	# restart the console after changing it.
-	return current_app.config.get('MP_SETTINGS', {}).get(key)
-
-def return_data_for_server_key(key):
-	# Returns settings.server[key] from siteconfig.json, or None if it is missing
-	_server = return_data_for_root_key('server') or {}
-	return _server.get(key)
-
 # ----------------------------------------------------------------------------
 '''
 	Sign Message

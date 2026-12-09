@@ -7,11 +7,14 @@ import uuid
 import hashlib
 import os.path
 from datetime import datetime
+from flask import current_app
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from sqlalchemy import inspect, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mpconsole.app import db
-from mpconsole.mputil import return_data_for_root_key, read_config_file
+from mpconsole.mputil import read_config_file
 from mpconsole.model import MpClientsRegistrationSettings, MpSiteKeys
 from mpconsole.model import AgentConfig, AgentConfigData
 from mpconsole.model import MpPatchGroup, PatchGroupMembers
@@ -122,6 +125,52 @@ def resetSiteKeys():
 							active="1", mdate=datetime.now()))
 	db.session.commit()
 
+def siteKeyPair(bits=4096):
+	"""A new RSA key pair as PEM strings (private, public), same format ServerSetup writes."""
+	key = rsa.generate_private_key(public_exponent=65537, key_size=bits)
+	private_pem = key.private_bytes(encoding=serialization.Encoding.PEM,
+									format=serialization.PrivateFormat.TraditionalOpenSSL,
+									encryption_algorithm=serialization.NoEncryption()).decode('utf-8')
+	public_pem = key.public_key().public_bytes(encoding=serialization.Encoding.PEM,
+											   format=serialization.PublicFormat.SubjectPublicKeyInfo).decode('utf-8')
+	return private_pem, public_pem
+
+def rotateSiteKeys(bits=4096):
+	"""
+	Replace the active site key with a newly generated one, no key files are involved.
+
+	The old key is kept as active = 2 (the private key too): an agent that still holds the old
+	public key asks for the new one at its next check-in, and the API signs the answer with the
+	old private key so the agent can verify it. Older retired keys are kept as well, so an agent
+	that was offline through more than one rotation can still catch up. Do not delete them.
+
+	The old row is retired and the new one added in one transaction, there is never a moment
+	without an active key. Returns (new key row, error message).
+	"""
+	try:
+		private_pem, public_pem = siteKeyPair(bits)
+		pub_hash = hashlib.md5(public_pem.encode('utf-8'), usedforsecurity=False).hexdigest()
+		pri_hash = hashlib.md5(private_pem.encode('utf-8'), usedforsecurity=False).hexdigest()
+
+		for row in MpSiteKeys.query.filter(MpSiteKeys.active == 1).all():
+			row.active = 2
+			row.request_new_key = 1
+
+		new_key = MpSiteKeys(pubKey=public_pem, pubKeyHash=pub_hash, priKey=private_pem, priKeyHash=pri_hash,
+							 active=1, request_new_key=0, mdate=datetime.now())
+		db.session.add(new_key)
+		db.session.commit()
+		return new_key, None
+	except Exception as e:
+		db.session.rollback()
+		return None, "Unable to rotate the site keys: %s" % e
+
+def siteKeyStatus():
+	"""Active and retired site keys for the Settings page (no private keys)."""
+	rows = MpSiteKeys.query.filter(MpSiteKeys.active.in_([1, 2])).order_by(MpSiteKeys.rid.desc()).all()
+	return [{'rid': r.rid, 'hash': r.pubKeyHash, 'active': r.active == 1,
+			 'mdate': r.mdate.strftime('%Y-%m-%d %H:%M:%S') if r.mdate else ''} for r in rows]
+
 def getSiteKeyData():
 
 	keyData = {}
@@ -133,11 +182,8 @@ def getSiteKeyData():
 	_priKeyPath = ""
 	_pubKeyPath = ""
 
-	srv_dict = return_data_for_root_key('server')
-
-	if all(k in srv_dict for k in ("priKey", "pubKey")):
-		_priKeyPath = srv_dict['priKey']
-		_pubKeyPath = srv_dict['pubKey']
+	_priKeyPath = current_app.config['MP_SERVER_PRI_KEY']
+	_pubKeyPath = current_app.config['MP_SERVER_PUB_KEY']
 
 	if os.path.exists(_priKeyPath) and os.path.exists(_pubKeyPath):
 		keyData['priKeyHash'] = md5ForFile(_priKeyPath)

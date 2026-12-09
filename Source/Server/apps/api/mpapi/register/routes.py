@@ -12,6 +12,7 @@ from flask_restful import reqparse
 
 from . import *
 
+from mpapi.app import db
 from mpapi.model import *
 from mpapi.mplogger import *
 from mpapi.mputil import *
@@ -165,9 +166,9 @@ def verifyClientHash(encodedKey, hash):
 
 def decodeClientKey(encodedKey):
 	try:
-		priKeyFile = return_data_for_server_key('priKey')
-		with open(priKeyFile, 'rb') as f:
-			priv = load_pem_private_key(f.read(), password=None)
+		# Same as register_2 / register_5, the active site key is in the database
+		qKeys = MpSiteKeys.query.filter(MpSiteKeys.active == '1').first()
+		priv = load_pem_private_key(qKeys.priKey.encode(), password=None)
 		decrypted = priv.decrypt(base64.b64decode(encodedKey), padding.OAEP(
 			mgf=padding.MGF1(algorithm=hashes.SHA1()),
 			algorithm=hashes.SHA1(),
@@ -179,6 +180,7 @@ def decodeClientKey(encodedKey):
 		exc_type, exc_obj, exc_tb = sys.exc_info()
 		message=str(e.args[0]).encode("utf-8")
 		log_Error('[Registration][decodeClientKey][Line: %d] Message: %s' % (exc_tb.tb_lineno, message))
+		db.session.rollback()
 		return None
 
 

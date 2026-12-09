@@ -144,15 +144,15 @@ def isValidClientID(ClientID):
 
 def isValidAPIKey(key_hash, dtstamp):
 
-	# Get the API Key from the siteconfig.json
-	apiKey = return_data_for_server_key('apiKey')
+	# The API key is MP_API_KEY in .mpglobal. No key set means every request is refused.
+	apiKey = current_app.config.get('MP_API_KEY')
+	if not apiKey:
+		log_Error('[isValidAPIKey] MP_API_KEY is not set in .mpglobal, refusing request.')
+		return False
 	apiKeyExtra = "%s-%s" % (apiKey, dtstamp)
 	_apiKeyHash = hashlib.sha1(apiKeyExtra.encode('utf-8')).hexdigest()
 
-	if _apiKeyHash.lower() == key_hash.lower():
-		return True
-	else:
-		return False
+	return hmac.compare_digest(_apiKeyHash.lower(), (key_hash or '').lower())
 
 
 # ----------------------------------------------------------------------------
@@ -165,11 +165,6 @@ def authUser(username_or_token, password):
 	# first try to authenticate by token
 	user = verify_auth_token(username_or_token)
 	if not user or (user == "BadSignature" or user == "SignatureExpired"):
-		# First Check Local Admin Account
-		res = defaultAdminAuth(username_or_token, password)
-		if res:
-			return res
-
 		# Check Database Accounts
 		res = dbUserAuth(username_or_token, password)
 		if res:
@@ -193,24 +188,6 @@ def authUser(username_or_token, password):
 
 	log_Error("Error unable to verify user against any datasource.")
 	return res
-
-'''
-	Default Auth User
-'''
-def defaultAdminAuth(user, password):
-	users = return_data_for_root_key('users')
-	if "admin" in users:
-		admin = users['admin']
-		if admin['enabled']:
-			if user == admin['name'] and password.lower() == admin['pass'].lower():
-				return True
-			else:
-				return False
-		else:
-			print("Default admin account is disabled.")
-			return False
-	else:
-		return False
 
 '''
 	Database Auth User
@@ -308,9 +285,6 @@ def adminUserRights(user):
 		return None
 
 def isValidAutoPKGUser(user):
-	if isLocalServerAdmin(user):
-		return True
-
 	admUsr = adminUserRights(user)
 	if admUsr:
 		if admUsr.autopkg == 1:
@@ -319,9 +293,6 @@ def isValidAutoPKGUser(user):
 	return False
 
 def isValidAdminUser(user):
-	if isLocalServerAdmin(user):
-		return True
-
 	admUsr = adminUserRights(user)
 	if admUsr:
 		if admUsr.admin == 1:
@@ -330,9 +301,6 @@ def isValidAdminUser(user):
 	return False
 
 def isValidAgentUploadUser(user):
-	if isLocalServerAdmin(user):
-		return True
-
 	admUsr = adminUserRights(user)
 	if admUsr:
 		if admUsr.agentUpload == 1:
@@ -342,23 +310,6 @@ def isValidAgentUploadUser(user):
 '''
 	Convenience Methods
 '''
-def isLocalServerAdmin(user):
-	'''
-	Checks to see if the user id is the local server admin account.
-	If it is, and enabled it will pass true.
-	This method will be used to pass all rights for the system.
-
-	:param user:
-	:return:
-	'''
-	users = return_data_for_root_key('users')
-	if "admin" in users:
-		admin = users['admin']
-		if admin['enabled'] and user == admin['name']:
-			return True
-
-	return False
-
 def isValidToken(user, token):
 
 	_user = verify_auth_token(token)
@@ -452,19 +403,21 @@ def sendEmailMessage(subject, message, address=None):
 	import smtplib
 	import sys
 	try:
-		_msrv = return_data_for_root_key('mailserver')
-		_srv = _msrv['server']
-		_prt = 25
-		if 'port' in _msrv:
-			_prt = _msrv['port']
+		_srv = current_app.config.get('MAIL_SERVER')
+		_prt = current_app.config.get('MAIL_PORT') or 25
+		if not _srv:
+			return
 
-		session = smtplib.SMTP(_srv, _prt)
-		session.ehlo()
-		if 'usetls' in _msrv:
-			if _msrv['usetls']:
+		if current_app.config.get('MAIL_USE_SSL'):
+			session = smtplib.SMTP_SSL(_srv, _prt)
+			session.ehlo()
+		else:
+			session = smtplib.SMTP(_srv, _prt)
+			session.ehlo()
+			if current_app.config.get('MAIL_USE_TLS'):
 				session.starttls()
-		if 'username' in _msrv and 'password' in _msrv:
-			session.login(_msrv['username'], _msrv['password'])
+		if current_app.config.get('MAIL_USERNAME') and current_app.config.get('MAIL_PASSWORD'):
+			session.login(current_app.config['MAIL_USERNAME'], current_app.config['MAIL_PASSWORD'])
 
 		headers = "\r\n".join(["from: " + 'macpatch@your.macpatch.server.com',
 							"subject: " + subject,
@@ -477,54 +430,6 @@ def sendEmailMessage(subject, message, address=None):
 		session.sendmail('macpatch@your.macpatch.server.com', admEmlLst, content)
 	except:
 		print(("Unexpected error:", sys.exc_info()[0]))
-
-# ----------------------------------------------------------------------------
-'''
-	Read Server Config file
-'''
-
-def read_config_file(configFile):
-
-	data = {}
-	if os.path.exists(configFile.strip()):
-		try:
-			with open(configFile.strip()) as data_file:
-				data = json.load(data_file)
-
-		except OSError:
-			print('Well darn.')
-
-	else:
-		print(("Error, could not open file " + configFile.strip()))
-
-	return data
-
-def mpConfig():
-	cnfFile = current_app.config['SITECONFIG_FILE']
-	_config = read_config_file(cnfFile)
-	return _config
-
-def return_data_for_root_key(key):
-	_config = mpConfig()
-	if _config is None:
-		return None
-
-	_config = _config['settings']
-	if key in _config:
-		return _config[key]
-	else:
-		return None
-
-def return_data_for_server_key(key):
-	_config = mpConfig()
-	if _config is None:
-		return None
-
-	_config = _config['settings']['server']
-	if key in _config:
-		return _config[key]
-	else:
-		return _config
 
 # ----------------------------------------------------------------------------
 '''

@@ -38,7 +38,7 @@ case "$1" in
  start)
 	if [ -f $MP_SCRIPT/MPInventoryD.py ]; then
 	    echo $"Starting MacPatch Inventory"
-		$MP_PYTHON $MP_SCRIPT/MPInventoryD.py --config $MP_HOME/etc/siteconfig.json --files $MP_INVDIR &
+		$MP_PYTHON $MP_SCRIPT/MPInventoryD.py --config $MP_HOME/apps/.mpglobal --files $MP_INVDIR &
     fi
 	;;
  stop)

@@ -1,0 +1,140 @@
+{% extends 'base.html' %}
+{% block pageHeader %}Settings{% endblock %}
+{% block bodyPanel %}
+<div id="settings-alert" class="alert d-none" role="alert"></div>
+
+<div class="card mb-4">
+	<div class="card-header"><strong>Server Settings</strong></div>
+	<div class="card-body">
+		<p class="text-muted">
+			Values saved here override the same name in <code>.mpglobal</code>. API servers pick up a change within about
+			30 seconds, no restart is needed. Secrets (the secret key, database password) are not editable here.
+		</p>
+		<form id="settings-form" autocomplete="off">
+			{% for group, items in groups.items() %}
+			<h6 class="mt-3 text-uppercase text-muted">{{ group }}</h6>
+			{% for s in items %}
+			<div class="row mb-3 align-items-center">
+				<label class="col-md-4 col-form-label" for="s-{{ s.name }}">{{ s.label }}</label>
+				<div class="col-md-3">
+					{% if s.kind == 'bool' %}
+					<select class="form-select" id="s-{{ s.name }}" data-name="{{ s.name }}">
+						<option value="yes" {% if s.value == 'yes' %}selected{% endif %}>Yes</option>
+						<option value="no" {% if s.value == 'no' %}selected{% endif %}>No</option>
+					</select>
+					{% else %}
+					<input class="form-control" id="s-{{ s.name }}" data-name="{{ s.name }}" value="{{ s.value }}"
+						{% if s.kind == 'int' %}type="number" {% if s.min is defined %}min="{{ s.min }}"{% endif %} {% if s.max is defined %}max="{{ s.max }}"{% endif %}{% else %}type="text" maxlength="1000"{% endif %}>
+					{% endif %}
+				</div>
+				<div class="col-md-5 small text-muted">
+					{{ s.help }}
+					{% if not s.saved %}<span class="badge bg-secondary">default / .mpglobal</span>{% endif %}
+				</div>
+			</div>
+			{% endfor %}
+			{% endfor %}
+			<button type="submit" class="btn btn-primary" id="settings-save">Save Settings</button>
+		</form>
+	</div>
+</div>
+
+<div class="card mb-4">
+	<div class="card-header"><strong>Site Keys</strong></div>
+	<div class="card-body">
+		<p>
+			The server signs responses to agents with its site key. <strong>Refresh Site Keys</strong> creates a new key and
+			keeps the previous one. Agents notice at their next check-in, fetch the new public key, verify it was signed by
+			the key they already trust, and replace it. No agent has to be re-registered.
+		</p>
+		<ul class="small text-muted">
+			<li>Do not delete retired keys, an agent that was offline through a rotation needs them to catch up.</li>
+			<li>New agent packages carry the key that is active when they are built, build them after a refresh.</li>
+		</ul>
+		<table class="table table-sm table-bordered w-auto" id="site-keys-table">
+			<thead><tr><th>Key (hash)</th><th>State</th><th>Created</th></tr></thead>
+			<tbody>
+			{% for k in site_keys %}
+				<tr><td><code>{{ k.hash }}</code></td><td>{{ 'Active' if k.active else 'Retired' }}</td><td>{{ k.mdate }}</td></tr>
+			{% else %}
+				<tr><td colspan="3" class="text-muted">No site key found.</td></tr>
+			{% endfor %}
+			</tbody>
+		</table>
+		<button type="button" class="btn btn-danger" data-bs-toggle="modal" data-bs-target="#rotateModal">Refresh Site Keys</button>
+	</div>
+</div>
+
+<div class="modal fade" id="rotateModal" tabindex="-1" aria-labelledby="rotateModalLabel" aria-hidden="true">
+	<div class="modal-dialog">
+		<div class="modal-content">
+			<div class="modal-header">
+				<h5 class="modal-title" id="rotateModalLabel">Refresh Site Keys</h5>
+				<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+			</div>
+			<div class="modal-body">
+				<p>This creates a new server key. Every agent will update its copy of the public key at its next check-in.</p>
+				<p>Type <strong>ROTATE</strong> to continue.</p>
+				<input type="text" class="form-control" id="rotate-confirm" autocomplete="off">
+				<div id="rotate-error" class="text-danger small mt-2"></div>
+			</div>
+			<div class="modal-footer">
+				<button type="button" class="btn btn-default" data-bs-dismiss="modal">Cancel</button>
+				<button type="button" class="btn btn-danger" id="rotate-go" disabled>Refresh Site Keys</button>
+			</div>
+		</div>
+	</div>
+</div>
+{% endblock %}
+{% block javascript %}
+{{ super() }}
+<script>
+(function () {
+	'use strict';
+
+	function showAlert(kind, text) {
+		var box = document.getElementById('settings-alert');
+		box.className = 'alert alert-' + kind;
+		box.textContent = text;
+		box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+	}
+
+	document.getElementById('settings-form').addEventListener('submit', function (event) {
+		event.preventDefault();
+		var values = {};
+		document.querySelectorAll('#settings-form [data-name]').forEach(function (el) {
+			values[el.getAttribute('data-name')] = el.value;
+		});
+		var button = document.getElementById('settings-save');
+		button.disabled = true;
+		MPHttp.sendJSON('/settings/save', { settings: values }).then(function (data) {
+			showAlert('success', 'Saved. ' + (data.result && data.result.note ? data.result.note : ''));
+		}).catch(function (err) {
+			showAlert('danger', MPHttp.errorMessage(err));
+		}).finally(function () { button.disabled = false; });
+	});
+
+	var confirmInput = document.getElementById('rotate-confirm');
+	var goButton = document.getElementById('rotate-go');
+	confirmInput.addEventListener('input', function () { goButton.disabled = confirmInput.value !== 'ROTATE'; });
+
+	goButton.addEventListener('click', function () {
+		goButton.disabled = true;
+		document.getElementById('rotate-error').textContent = '';
+		// Generating a 4096 bit key takes a few seconds
+		MPHttp.sendJSON('/settings/site_keys/rotate', { confirm: confirmInput.value }, { timeout: 120000 }).then(function () {
+			window.location.reload();
+		}).catch(function (err) {
+			document.getElementById('rotate-error').textContent = MPHttp.errorMessage(err);
+			goButton.disabled = confirmInput.value !== 'ROTATE';
+		});
+	});
+
+	document.getElementById('rotateModal').addEventListener('hidden.bs.modal', function () {
+		confirmInput.value = '';
+		goButton.disabled = true;
+		document.getElementById('rotate-error').textContent = '';
+	});
+})();
+</script>
+{% endblock %}

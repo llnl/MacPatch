@@ -13,7 +13,7 @@ import sys
 import click
 
 from mpconsole.admin_account import createAdminAccount, getAdminAccount
-from mpconsole.mpsetupdb import checkDatabase, addDefaultData, addSiteKeys, resetSiteKeys, addUnassignedClientsToGroup
+from mpconsole.mpsetupdb import checkDatabase, addDefaultData, addSiteKeys, resetSiteKeys, rotateSiteKeys, addUnassignedClientsToGroup
 from mpconsole.software.checks import findBrokenSoftwareTasks, deactivateSoftwareTasks, deleteSoftwareTasks
 
 DB_SETUP_STEPS = """
@@ -118,15 +118,25 @@ def register_cli(app):
 
 	@app.cli.command('add-site-keys')
 	def add_site_keys():
-		"""Add the site keys from siteconfig.json to the database."""
+		"""Add the server key files (MP_SERVER_PRI_KEY / MP_SERVER_PUB_KEY in .mpglobal) to the database."""
 		requireDatabase()
 		addSiteKeys()
 
 	@app.cli.command('reset-site-keys')
 	def reset_site_keys():
-		"""Replace the active site keys with the keys from siteconfig.json."""
+		"""Replace the active site keys with the server key files (MP_SERVER_PRI_KEY / MP_SERVER_PUB_KEY)."""
 		requireDatabase()
 		resetSiteKeys()
+
+	@app.cli.command('rotate-site-keys')
+	def rotate_site_keys():
+		"""Generate new server keys. Agents pick up the new public key at their next check-in."""
+		requireDatabase()
+		key, error = rotateSiteKeys()
+		if error:
+			click.echo(error, err=True)
+			sys.exit(1)
+		click.echo('New site key is active (hash %s). The previous key is kept for agents that have not updated.' % key.pubKeyHash)
 
 	@app.cli.command('assign-to-default')
 	def assign_to_default():
