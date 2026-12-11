@@ -71,7 +71,7 @@
  */
 - (NSArray *)scanForPatches
 {
-	NSArray  *patchesNeeded = [self scanForPatchesOrScanForBundleID:NULL];
+	NSArray  *patchesNeeded = [self scanForPatchesOrScanForBundleID:NULL] ?: @[];
 
     // Post patches needed to web service
 	MPRESTfull *mprest = [MPRESTfull new];
@@ -145,7 +145,7 @@
 	if ([customPatches count] == 0)
 	{
 		LogWarning(@"Custom patch scan list is empty, no custom patches will be scaned for.");
-		return resultArr;
+		return @[];
 	}
 	// 2. Scan the host
 	BOOL result = NO;

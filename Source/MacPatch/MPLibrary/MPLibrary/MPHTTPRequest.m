@@ -13,6 +13,7 @@
 #import "MPDownloadManager.h"
 static const void *kMPHTTPRequestStateQueueKey = &kMPHTTPRequestStateQueueKey;
 #import <CommonCrypto/CommonHMAC.h>
+#import <CommonCrypto/CommonDigest.h>
 #import "MPCrypto.h"
 #import "AgentData.h"
 
@@ -238,7 +239,7 @@ static BOOL gMPResponseVerifiedOnce = NO;
     {
         free(tempDirectoryNameCString);
         // handle directory creation failure
-        LogError(@"Error, trying to create tmp directory.");
+        LogError(@"[MPHTTPRequest] Error, trying to create tmp directory.");
         return [@"/private/tmp" stringByAppendingPathComponent:appName];
     }
     
@@ -547,7 +548,7 @@ static BOOL gMPResponseVerifiedOnce = NO;
         res = [self runSyncFileDownloadFromServer:urlPath downloadDirectory:dlDir error:&dlerror];
         LogDebug(@"[runSyncFileDownloadFromServer] result: %@",res);
         if (dlerror) {
-            LogError(@"%@",dlerror.localizedDescription);
+            LogError(@"[MPHTTPRequest] %@",dlerror.localizedDescription);
             srvErrs++;
         }
     } else {
@@ -578,7 +579,7 @@ static BOOL gMPResponseVerifiedOnce = NO;
             res = [self runSyncFileDownloadFromServer:url downloadDirectory:dlDir error:&dlerror];
             LogDebug(@"[runSyncFileDownloadFromServer] result: %@",res);
             if (dlerror) {
-                LogError(@"%@",dlerror.localizedDescription);
+                LogError(@"[MPHTTPRequest] %@",dlerror.localizedDescription);
                 srvErrs++;
                 continue;
             } else {
@@ -648,7 +649,7 @@ static BOOL gMPResponseVerifiedOnce = NO;
 	{
 		if (downloadError)
 		{
-			LogError(@"Error %d. File download error %@", httpStatusCode, downloadError.localizedDescription);
+			LogError(@"[MPHTTPRequest] Error %d. File download error %@", httpStatusCode, downloadError.localizedDescription);
 			if (err != NULL) *err = downloadError;
 			dispatch_semaphore_signal(semaphore);
 		}
@@ -747,7 +748,7 @@ static BOOL gMPResponseVerifiedOnce = NO;
 	{
 		if (downloadError)
 		{
-			LogError(@"Error %d. File download error %@", httpStatusCode, downloadError.localizedDescription);
+			LogError(@"[MPHTTPRequest] Error %d. File download error %@", httpStatusCode, downloadError.localizedDescription);
 			didFail = YES;
 			dispatch_semaphore_signal(semaphore);
 		}
@@ -798,7 +799,7 @@ static BOOL gMPResponseVerifiedOnce = NO;
 		if (!dataErr) {
 			break;
 		} else {
-			LogError(@"[dataForURLPath] Err\n%@",dataErr.localizedDescription);
+			LogError(@"[MPHTTPRequest][dataForURLPath] Err\n%@",dataErr.localizedDescription);
 		}
 	}
 	
@@ -840,7 +841,7 @@ static BOOL gMPResponseVerifiedOnce = NO;
         NSString *urlStr = [NSString stringWithFormat:@"%@://%@:%d%@", server.usessl ? @"https":@"http", server.host, (int)server.port, urlPath];
         NSURL *url = [NSURL URLWithString:urlStr];
         if (!url) {
-            LogError(@"[runSyncRequest] Invalid URL: %@", urlStr);
+            LogError(@"[MPHTTPRequest][runSyncRequest] Invalid URL: %@", urlStr);
             continue;
         }
 
@@ -867,6 +868,9 @@ static BOOL gMPResponseVerifiedOnce = NO;
         sessionConfig.timeoutIntervalForRequest = self.requestTimeout;
         sessionConfig.timeoutIntervalForResource = self.resourceTimeout;
         sessionConfig.HTTPMaximumConnectionsPerHost = 1;
+        // A signed response is checked as the server sent it, the URL cache would swap a 304 for the cached 200 and its body.
+        sessionConfig.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+        sessionConfig.URLCache = nil;
         NSURLSession *session = [NSURLSession sessionWithConfiguration:sessionConfig delegate:self delegateQueue:nil];
 
         dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
@@ -880,7 +884,7 @@ static BOOL gMPResponseVerifiedOnce = NO;
                 respHeaders = http.allHeaderFields;
                 respData = data;
             } else {
-                LogError(@"Error: %@", err.localizedDescription);
+                LogError(@"[MPHTTPRequest] %@", err.localizedDescription);
             }
             dispatch_semaphore_signal(semaphore);
         }];
@@ -918,7 +922,7 @@ static BOOL gMPResponseVerifiedOnce = NO;
     if (body) {
         jsonData = [NSJSONSerialization dataWithJSONObject:body options:0 error:&_error];
         if (_error) {
-            LogError(@"%@",_error.localizedDescription);
+            LogError(@"[MPHTTPRequest] %@",_error.localizedDescription);
             error = _error;
             return res;
         }
@@ -959,6 +963,9 @@ static BOOL gMPResponseVerifiedOnce = NO;
     sessionConfig.timeoutIntervalForRequest = self.requestTimeout;
     sessionConfig.timeoutIntervalForResource = self.resourceTimeout;
     sessionConfig.HTTPMaximumConnectionsPerHost = 1;
+    // A signed response is checked as the server sent it, the URL cache would swap a 304 for the cached 200 and its body.
+    sessionConfig.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+    sessionConfig.URLCache = nil;
     
     __block NSError *sesErr = nil;
     __block NSURLSession *session = [NSURLSession sessionWithConfiguration:sessionConfig delegate:self delegateQueue:nil];
@@ -982,7 +989,7 @@ static BOOL gMPResponseVerifiedOnce = NO;
 		}
 		else
 		{
-			LogError(@"Error: %@", _error.localizedDescription);
+			LogError(@"[MPHTTPRequest] %@", _error.localizedDescription);
 			sesErr = _error;
 		}
 
@@ -1055,6 +1062,9 @@ static BOOL gMPResponseVerifiedOnce = NO;
     sessionConfig.timeoutIntervalForRequest = self.requestTimeout;
     sessionConfig.timeoutIntervalForResource = self.resourceTimeout;
     sessionConfig.HTTPMaximumConnectionsPerHost = 1;
+    // A signed response is checked as the server sent it, the URL cache would swap a 304 for the cached 200 and its body.
+    sessionConfig.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+    sessionConfig.URLCache = nil;
     
     __block NSURLSession *session = [NSURLSession sessionWithConfiguration:sessionConfig
                                                                   delegate:self
@@ -1079,7 +1089,7 @@ static BOOL gMPResponseVerifiedOnce = NO;
         }
         else
         {
-            LogError(@"Error: %@", err.localizedDescription);
+            LogError(@"[MPHTTPRequest] %@", err.localizedDescription);
         }
 
         dispatch_semaphore_signal(semaphore);
@@ -1171,7 +1181,17 @@ static BOOL gMPResponseVerifiedOnce = NO;
         LogWarning(@"[Signature] Response for %@ %@ not verified (%@), accepted because the server is in log mode.", method, url.path, reason);
         return YES;
     }
-    LogError(@"[Signature] Response for %@ %@ refused: %@", method, url.path, reason);
+    LogError(@"[MPHTTPRequest][Signature] Response for %@ %@ refused: %@", method, url.path, reason);
+    if ([reason isEqualToString:@"The response signature does not verify."]) {
+        // What the agent signed against, to compare with the server's [ResponseSigning] debug line
+        unsigned char dg[CC_SHA256_DIGEST_LENGTH];
+        NSData *bd = body ?: [NSData data];
+        CC_SHA256(bd.bytes, (CC_LONG)bd.length, dg);
+        LogError(@"[MPHTTPRequest][Signature] Agent saw status=%ld path=%@ query=%@ body_len=%lu body_sha256=%02x%02x%02x%02x%02x%02x%02x%02x.. content-encoding=%@",
+                 (long)status, url.path, query, (unsigned long)bd.length,
+                 dg[0], dg[1], dg[2], dg[3], dg[4], dg[5], dg[6], dg[7],
+                 headers[@"Content-Encoding"] ?: @"none");
+    }
     return NO;
 }
 
@@ -1199,36 +1219,31 @@ static BOOL gMPResponseVerifiedOnce = NO;
     const char *cData = [aStrToSign cStringUsingEncoding:NSUTF8StringEncoding];
     
     if (!cData || !cKey) {
-        LogError(@"Data or key to sign is null.");
+        LogError(@"[MPHTTPRequest] Data or key to sign is null.");
         return @"";
     }
     
     unsigned char cHMAC[CC_SHA256_DIGEST_LENGTH];
     CCHmac(kCCHmacAlgSHA256, cKey, strlen(cKey), cData, strlen(cData), cHMAC);
     
-    NSData *resData = [[NSData alloc] initWithBytes:cHMAC length:sizeof(cHMAC)];
-    //NSString *resStr = [[NSString alloc] initWithData:resData encoding:NSUTF8StringEncoding];
-    
-    NSString *result = [resData description];
-    result = [result stringByReplacingOccurrencesOfString:@" " withString:@""];
-    result = [result stringByReplacingOccurrencesOfString:@"<" withString:@""];
-    result = [result stringByReplacingOccurrencesOfString:@">" withString:@""];
+    // Lower case hex of the digest. [NSData description] is not a format to rely on, newer macOS prints
+    // {length=32,bytes=0x...} instead of <...>.
+    NSMutableString *result = [NSMutableString stringWithCapacity:sizeof(cHMAC) * 2];
+    for (size_t i = 0; i < sizeof(cHMAC); i++) {
+        [result appendFormat:@"%02x", cHMAC[i]];
+    }
     
     LogDebug(@"Signature for request: %@",result);
     return result;
 }
 
+/// The secret this agent made at registration (AgentData, the server holds the same string). Requests are signed
+/// with it. An agent that has not registered has none yet, those requests use "NA" and only reach the endpoints
+/// that do not check the signature.
 - (NSString *)readClientKey
 {
-	/* CEH
-    if ([self.clientKey isEqualToString:@"NA"]) {
-        [self setClientKey:[self getClientKeyFromKeychain]];
-        return self.clientKey;
-    } else {
-        return self.clientKey;
-    }
-    */
-    return @"NA";
+    NSString *key = [[[AgentData alloc] init] getClientKey];
+    return key.length > 0 ? key : @"NA";
 }
 
 - (NSString *)getClientKeyFromKeychain

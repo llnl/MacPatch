@@ -167,14 +167,12 @@ typedef NS_ENUM(NSInteger, MPViewControllerIndex) {
     // Insert code here to initialize your application
     self.toolBar.delegate = self;
     
-    NSLog(@"%@",[[NSUserDefaults standardUserDefaults] dictionaryRepresentation]);
-    
     // This will be a nsdefault
     NSButton *button = [[NSButton alloc] init];
 	BOOL showSoftware = [[NSUserDefaults standardUserDefaults] boolForKey:MPUserDefaultsShowSoftwareView];
 	LogInfo(@"[AppDelegate] showSoftware preference: %@", showSoftware ? @"YES" : @"NO");
     button.tag = showSoftware ? 0 : 1; // Default to Software if shown, otherwise Updates
-	LogInfo(@"[AppDelegate] Initial view tag: %ld (0=Software, 1=Updates)", (long)button.tag);
+	LogDebug(@"[AppDelegate] Initial view tag: %ld (0=Software, 1=Updates)", (long)button.tag);
 
     [self changeView:button];
 	[self setDefaultPatchCount:0];
@@ -397,7 +395,6 @@ typedef NS_ENUM(NSInteger, MPViewControllerIndex) {
 	NSString *query = url.query;
 	if ([query isEqualToString:@"openAndScan"])
 	{
-		LogInfo(@"openAndScan");
 		_eventAction = MPEventActionPatchScan;
 		[self changeView:self->_UpdatesToolbarButton];
 	}
@@ -446,9 +443,9 @@ typedef NS_ENUM(NSInteger, MPViewControllerIndex) {
  */
 - (void)displayViewController:(NSViewController *)controller
 {
-	LogInfo(@"[AppDelegate] displayViewController called for: %@", NSStringFromClass([controller class]));
+    LogDebug(@"[AppDelegate] displayViewController called for: %@", NSStringFromClass([controller class]));
     NSView *view = controller.view;
-	LogInfo(@"[AppDelegate] Got view: %@", view);
+    LogDebug(@"[AppDelegate] Got view: %@", view);
     
     // Calculate window size
     NSSize currentSize = viewHolder.contentView.frame.size;
@@ -514,10 +511,10 @@ typedef NS_ENUM(NSInteger, MPViewControllerIndex) {
 - (void)connectToHelperTool
 // Ensures that we're connected to our helper tool.
 {
-    LogInfo(@"connectToHelperTool");
+    LogDebug(@"connectToHelperTool");
 	assert([NSThread isMainThread]);
 	if (self.worker == nil) {
-        LogInfo(@"connectToHelperTool: self.worker == nil");
+        LogDebug(@"connectToHelperTool: self.worker == nil");
 		self.worker = [[NSXPCConnection alloc] initWithMachServiceName:kHelperServiceName options:NSXPCConnectionPrivileged];
 		self.worker.remoteObjectInterface = [NSXPCInterface interfaceWithProtocol:@protocol(MPHelperProtocol)];
 		
@@ -542,7 +539,7 @@ typedef NS_ENUM(NSInteger, MPViewControllerIndex) {
 		};
 #pragma clang diagnostic pop
 		[self.worker resume];
-        LogInfo(@"connectToHelperTool: [self.worker resume]");
+        LogDebug(@"connectToHelperTool: [self.worker resume]");
 	}
 }
 
@@ -550,7 +547,7 @@ typedef NS_ENUM(NSInteger, MPViewControllerIndex) {
 // Connects to the helper tool and then executes the supplied command block on the
 // main thread, passing it an error indicating if the connection was successful.
 {
-    LogInfo(@"connectAndExecuteCommandBlock");
+    LogDebug(@"connectAndExecuteCommandBlock");
 	NSParameterAssert(commandBlock != nil);
 	assert([NSThread isMainThread]);
 	

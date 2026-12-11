@@ -262,9 +262,9 @@ with MacPatch; if not, write to the Free Software Foundation, Inc.,
 
 	NSString *clientGroupBanner = [NSString stringWithFormat:@"%@/clientgroup/%@/html/banner.html",onDiskBannerDir,settings.agent.groupId];
 
-	LogInfo(@"Looking for banner files:");
-    LogInfo(@"  Client Group Banner: %@", clientGroupBanner);
-    LogInfo(@"  Default Banner: %@", onDiskBanner);
+	LogDebug(@"Looking for banner files:");
+    LogDebug(@"Client Group Banner: %@", clientGroupBanner);
+    LogDebug(@"Default Banner: %@", onDiskBanner);
 
 	// Load Client Group Banner
 	if ([fm fileExistsAtPath:clientGroupBanner])

@@ -357,7 +357,7 @@ static NSString * const kInvMetaCapsPosted = @"caps_posted_at";
                                       @"query_version": @(version),
                                       @"collected_at": @((long long)now),
                                       @"mode": q[@"mode"],
-                                      @"full": @(full && !snapshot),
+                                      @"full": [NSNumber numberWithBool:(full && !snapshot)],  // a JSON true/false, @(int expression) would be 0/1
                                       @"result_hash": resultHash} mutableCopy];
     if (full) {
         payload[@"rows"] = current.allValues;

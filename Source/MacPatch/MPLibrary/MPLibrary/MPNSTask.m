@@ -142,7 +142,7 @@
                         if ([lineT containsString:@"PackageKit: Missing bundle path"] == NO) {
                             [self postStatusToDelegate:lineT];
                             [tmpResults addObject:lineT];
-                            LogInfo(@"task stdout: %@", lineT);
+                            LogDebug(@"task stdout: %@", lineT);
                         }
                     }
                     lineT = nil;

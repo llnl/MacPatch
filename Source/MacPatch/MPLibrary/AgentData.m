@@ -55,6 +55,18 @@
 
 - (NSData *)getServerPublicKey
 {
+	// A package installed after the last registration or key update carries the key of the server it was
+	// built for. The stored key then belongs to an older install, so the packaged key wins until the agent
+	// registers again (which stores it). Rotation and registration both rewrite AGENT_REG_FILE, so they stay newer.
+	NSString *packaged = @"/Library/Application Support/MacPatch/.keys/ServerPub.pem";
+	NSDate *pkgDate = [[fm attributesOfItemAtPath:packaged error:nil] fileModificationDate];
+	NSDate *regDate = [[fm attributesOfItemAtPath:AGENT_REG_FILE error:nil] fileModificationDate];
+	if (pkgDate != nil && (regDate == nil || [pkgDate compare:regDate] == NSOrderedDescending)) {
+		NSData *pkgKey = [NSData dataWithContentsOfFile:packaged];
+		if (pkgKey.length > 0) {
+			return pkgKey;
+		}
+	}
 	return [self readDataForKey:@"serverPublicKey"];
 }
 

@@ -124,6 +124,7 @@ static NSString * const kInvAPIBase = @"/api/v6/inventory";
             continue;
         }
 
+        NSData *respData = nil;
         MPHTTPRequest *req = [[MPHTTPRequest alloc] init];
         NSInteger status = [req runSyncRequestWithMethod:@"POST"
                                                  urlPath:path
@@ -131,7 +132,7 @@ static NSString * const kInvAPIBase = @"/api/v6/inventory";
                                                  headers:@{@"Content-Type": @"application/json"}
                                               signedData:[InvCore sha256Hex:gz]
                                          responseHeaders:nil
-                                            responseData:nil];
+                                            responseData:&respData];
 
         if (status >= 200 && status <= 299) {
             // local state only moves once the server has the result
@@ -140,7 +141,8 @@ static NSString * const kInvAPIBase = @"/api/v6/inventory";
             self.failures = 0;
             self.nextAttempt = nil;
         } else if (status == 400 || status == 413) {
-            LogError(@"[InvUploader] Server rejected %@ (%ld), dropping it.", file.lastPathComponent, (long)status);
+            NSString *why = respData.length ? [[NSString alloc] initWithData:respData encoding:NSUTF8StringEncoding] : @"";
+            LogError(@"[InvUploader] Server rejected %@ (%ld): %@ Dropping it.", file.lastPathComponent, (long)status, why);
             [self.spool removeFile:file];
         } else {
             self.failures++;

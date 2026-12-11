@@ -253,8 +253,8 @@ static dispatch_queue_t _settingsQueue = NULL;
             ok = YES;
         } else {
             LogInfo(@"Setting Revisions did not match. Updating settings.");
-            LogInfo(@"localRevs: %@",localRevs);
-            LogInfo(@"remoteSettingsRevs: %@",remoteRevs);
+            LogDebug(@"localRevs: %@",localRevs);
+            LogDebug(@"remoteSettingsRevs: %@",remoteRevs);
             NSDictionary *remoteSettings = [self allSettingsFromServer:NO];
             
             if (!remoteSettingsRevs[@"id"]) {
