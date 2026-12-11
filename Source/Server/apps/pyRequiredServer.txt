@@ -1,5 +1,6 @@
 # Python 3 = MacPatch v4.4.0 API Modules
 
+cryptography==50.0.2
 pycryptodome==4.0.0
 simplejson==4.2.0
 requests==2.34.2
