@@ -608,11 +608,14 @@ if [ "$consoleUserID" != "0" ] && [ -f /Library/LaunchAgents/gov.llnl.mp.status.
 		serviceLoaded=true
 	fi
 
-	# Load the service if not already loaded
+	# Load the service if not already loaded. A job loaded here is started by launchd (KeepAlive),
+	# so it only needs a restart below when it was already loaded and may be running old code.
+	justLoaded=false
 	if [ "$serviceLoaded" = false ]; then
 		# bootstrap first: it reports failure honestly, where load does not.
 		if /bin/launchctl bootstrap "gui/$consoleUserID" /Library/LaunchAgents/gov.llnl.mp.status.plist 2>/dev/null; then
 			echo "LaunchAgent loaded successfully using bootstrap"
+			justLoaded=true
 		else
 			# Fall back to asuser for older releases
 			if /bin/launchctl asuser "$consoleUserID" /bin/launchctl load /Library/LaunchAgents/gov.llnl.mp.status.plist 2>/dev/null; then
@@ -626,10 +629,12 @@ if [ "$consoleUserID" != "0" ] && [ -f /Library/LaunchAgents/gov.llnl.mp.status.
 		sleep 1
 	fi
 
-	# Force start the service using kickstart (always, even if already loaded)
-	echo "Starting gov.llnl.mp.status service..."
-	if /bin/launchctl kickstart -kp "gui/$consoleUserID/gov.llnl.mp.status" 2>/dev/null; then
-		echo "Service started successfully with kickstart"
+	# Restart the service with kickstart only when it was already loaded (-k kills a running copy).
+	# A job bootstrap just loaded was started by launchd, restarting it would stop the app a second after it started.
+	if [ "$justLoaded" = true ]; then
+		echo "gov.llnl.mp.status was started by launchctl bootstrap, not restarting it"
+	elif /bin/launchctl kickstart -kp "gui/$consoleUserID/gov.llnl.mp.status" 2>/dev/null; then
+		echo "Service restarted successfully with kickstart"
 		sleep 1
 
 		# Verify it's actually running
@@ -673,17 +678,9 @@ fi
 touch /tmp/.mpagentinstalled
 chmod 644 /tmp/.mpagentinstalled
 
-# Kill the ClientStatus app, launchctl does not restart the app only the service
-if [ -f "/private/tmp/clientStatusPID" ]; then
-	curClientStatusPID=$(ps -ae | grep MPClientStatus | grep -v grep | awk '{ print $1 }')
-	fileClientStatusPID=$(cat /private/tmp/clientStatusPID 2>/dev/null)
-
-	if [ -n "$curClientStatusPID" ] && [ -n "$fileClientStatusPID" ] && [ "$curClientStatusPID" = "$fileClientStatusPID" ]; then
-		/usr/bin/killall MPClientStatus
-	else
-		rm -f /private/tmp/clientStatusPID
-	fi
-fi
+# MPClientStatus is not killed here. The preinstall boots out its LaunchAgent (which stops the app) and the
+# section above starts the new one, so it is never running old code. Remove the PID file the preinstall saved.
+rm -f /private/tmp/clientStatusPID
 
 # ******************************************************************
 # Summary
