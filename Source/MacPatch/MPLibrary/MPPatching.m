@@ -846,19 +846,26 @@ typedef enum {
 				}
 				
 				// *****************************
-				// Now we need to unzip
-				LogInfo(@"Uncompressing patch, to begin install.");
-				LogInfo(@"Begin decompression of file, %@",dlPatchLoc);
-				[self postStatusToDelegate:@"Decompressing file, %@",[dlPatchLoc lastPathComponent]];
-				err = nil;
-				fu = [MPFileUtils new];
-				[fu unzip:dlPatchLoc error:&err];
-				if (err)
+				// Only unzip if the download is a zip file, a plain pkg/mpkg is installed as is
+				if ([[dlPatchLoc pathExtension] caseInsensitiveCompare:@"zip"] == NSOrderedSame)
 				{
-					LogError(@"Error decompressing a patch, skipping %@. Err Message:%@",_patch[@"patch"],err.localizedDescription);
-					break;
+					LogInfo(@"Uncompressing patch, to begin install.");
+					LogInfo(@"Begin decompression of file, %@",dlPatchLoc);
+					[self postStatusToDelegate:@"Decompressing file, %@",[dlPatchLoc lastPathComponent]];
+					err = nil;
+					fu = [MPFileUtils new];
+					[fu unzip:dlPatchLoc error:&err];
+					if (err)
+					{
+						LogError(@"Error decompressing a patch, skipping %@. Err Message:%@",_patch[@"patch"],err.localizedDescription);
+						break;
+					}
+					LogInfo(@"Patch has been decompressed.");
 				}
-				LogInfo(@"Patch has been decompressed.");
+				else
+				{
+					LogInfo(@"Patch %@ is not a zip file, skipping decompression.",[dlPatchLoc lastPathComponent]);
+				}
 				
 				// *****************************
 				// Run PreInstall Script

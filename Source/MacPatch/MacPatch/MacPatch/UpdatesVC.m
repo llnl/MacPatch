@@ -588,15 +588,19 @@ with MacPatch; if not, write to the Free Software Foundation, Inc.,
 		} else {
 			cell.patchTypeIcon.image = [NSImage imageNamed:@"macPatchImage"];
 		}
-		if (self->_isPatchingPaused)
-		{
-			[cell.updateButton setEnabled:NO];
-		}
-		
 		cell.rowData = d;
 		
 		// CRITICAL: Configure cell UI after all properties are set
 		[cell configureCellUI];
+		
+		// configureCellUI enables the button asynchronously on the main queue, so
+		// the paused state must be applied after it (queued behind it).
+		if (self->_isPatchingPaused)
+		{
+			dispatch_async(dispatch_get_main_queue(), ^{
+				[cell.updateButton setEnabled:NO];
+			});
+		}
 		
 		return cell;
 	}
