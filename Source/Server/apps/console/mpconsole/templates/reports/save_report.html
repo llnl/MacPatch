@@ -6,35 +6,31 @@
 {%  endblock %}
 
 {% block bodyPanel %}
-<div class="container">
-	<form method='post' action='#' id="savereport">
-		<div class="well" style="width: 62%">
-			<div class="form-group row">
-				<label class="col-sm-3 col-form-label">Report Name</label>
-				<div class="col-sm-6">
-					<input id="reportName" class="form-control" name="name" type="text" value="{{data.name or ''}}">
-				</div>
-			</div>
-
-			<div class="form-group row">
-				<label class="col-sm-3 col-form-label">Owner</label>
-				<div class="col-sm-6">
-					<input id="reportOwner" class="form-control" name="owner" type="text" value="{{session.user}}" disabled>
-				</div>
-			</div>
-
-			<div class="form-group row">
-				<label class="col-sm-3 col-form-label">Report Scope</label>
-				<div class="col-sm-6">
-					<select id="reportScope" class="form-control" name="scope">
-						<option value="1" {% if 1 == data.scope %}selected{% endif %}>Private</option>
-						<option value="0" {% if 0 == data.scope %}selected{% endif %}>Public</option>
-					</select>
-				</div>
-			</div>
+<form method="post" action="#" id="savereport">
+	<div class="row mb-3 align-items-center">
+		<label for="reportName" class="col-sm-3 col-form-label">Report Name</label>
+		<div class="col-sm-9">
+			<input id="reportName" class="form-control" name="name" type="text" value="{{data.name or ''}}" autofocus>
 		</div>
-	</form>
-</div>
+	</div>
+
+	<div class="row mb-3 align-items-center">
+		<label for="reportOwner" class="col-sm-3 col-form-label">Owner</label>
+		<div class="col-sm-9">
+			<input id="reportOwner" class="form-control" name="owner" type="text" value="{{session.user}}" disabled>
+		</div>
+	</div>
+
+	<div class="row align-items-center">
+		<label for="reportScope" class="col-sm-3 col-form-label">Report Scope</label>
+		<div class="col-sm-9">
+			<select id="reportScope" class="form-select" name="scope">
+				<option value="1" {% if 1 == data.scope %}selected{% endif %}>Private</option>
+				<option value="0" {% if 0 == data.scope %}selected{% endif %}>Public</option>
+			</select>
+		</div>
+	</div>
+</form>
 {% endblock %}
 
 {% block javascript %}

@@ -257,6 +257,11 @@
 				var jData = $.parseJSON(data);
 				$('#table').bootstrapTable('destroy')
 				MPTable.create('#table', {data: jData.data, columns: jData.cols, pagination: false, search: false, showColumns: false, persistColumns: false});
+			}).fail(function(xhr)
+			{
+				var msg = 'Preview failed';
+				try { msg = $.parseJSON(xhr.responseText).message || msg; } catch (e) {}
+				alert(msg);
 			});
 		}
 
@@ -266,9 +271,10 @@
 			$.get( "/reports/save").done(function(data) {
 				$('#modalTitle').html('Save Inventory Report');
 				$('#modalBody').html(data);
-				$('#modalDialog').addClass("modal-mid");
-				$('#modalBody').css({'height':'44vh'});
+				$('#modalDialog').addClass("modal-sm-form");
+				$('#modalBody').css({'height':''});
 				$('#modalDialog').modal('show');
+				$('#modalDialog').one('hidden.bs.modal', function() { $('#modalDialog').removeClass('modal-sm-form'); });
 			});
 
 			$("#modalSaveButton").click(function()

@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+
+{% block styles %}
+	{{ super() }}
+	<link href="{{ url_for('static', filename='yarn_components/bootstrap-table/dist/bootstrap-table.css') }}" rel="stylesheet">
+{% endblock %}
+
+{% block pageHeader %}
+	{{ title }}: {{ hostname }}
+{% endblock %}
+
+{% block bodyPanel %}
+	<div id="summary" class="text-muted small mb-2"></div>
+	<div id="toolbar" class="d-flex align-items-center gap-2">
+		<select id="queryName" class="form-select form-select-sm" style="width:auto" title="The collected data to show"></select>
+		<a class="btn btn-default btn-sm" title="What changed on this host"
+		   href="{{ url_for('osquery.changesPage') }}?client_id={{ cuuid | urlencode }}"><i class="fa fa-history"></i></a>
+		<a class="btn btn-default btn-sm" title="Client dashboard" href="/clients/dashboard/{{ cuuid | urlencode }}"><i class="fa fa-desktop"></i></a>
+	</div>
+	<table id="table" class="table table-bordered table-sm table-striped" data-toolbar="#toolbar" data-show-export="true"></table>
+{% endblock %}
+
+{% block javascript %}
+	{{ super() }}
+	<script src="{{ url_for('static', filename='yarn_components/bootstrap-table/dist/bootstrap-table.min.js') }}"></script>
+	<script src="{{ url_for('static', filename='yarn_components/bootstrap-table/dist/extensions/export/bootstrap-table-export.min.js') }}"></script>
+	<script src="{{ url_for('static', filename='yarn_components/tableexport.jquery.plugin/tableExport.min.js') }}"></script>
+	<script>
+	(function () {
+		function $(id) { return document.getElementById(id); }
+		var queries = {};
+		var built = false;
+
+		function show() {
+			var name = $('queryName').value;
+			var rows = (queries[name] || []).map(function (r) {
+				return Object.assign({}, r.data, { _first_seen: r.first_seen, _last_seen: r.last_seen });
+			});
+			var columns = [];
+			rows.forEach(function (r) { Object.keys(r).forEach(function (k) { if (k[0] !== '_' && columns.indexOf(k) < 0) columns.push(k); }); });
+			var cols = columns.map(function (c) { return { field: c, title: c, sortable: true }; })
+				.concat([{ field: '_first_seen', title: 'First Seen', sortable: true }, { field: '_last_seen', title: 'Last Seen', sortable: true }]);
+			if (built) window.jQuery('#table').bootstrapTable('destroy');
+			built = true;
+			MPTable.create('#table', {
+				columnsKey: 'inventory-host:' + name.replace(/[^A-Za-z0-9_.-]/g, '_'),
+				pagination: true, pageSize: 25, sidePagination: 'client', search: true, showRefresh: false,
+				sortable: true, showColumns: true, exportDataType: 'all', exportTypes: ['json', 'csv', 'excel'],
+				columns: cols, data: rows
+			});
+		}
+
+		MPHttp.getJSON('/osquery/client/' + encodeURIComponent({{ cuuid | tojson }})).then(function (r) {
+			queries = r.queries;
+			var names = Object.keys(queries).sort();
+			var caps = r.capabilities;
+			$('summary').textContent = caps ? 'osquery ' + caps.osquery_version + ', ' + caps.tables + ' tables, reported ' + caps.updated_at
+										   : 'This host has not reported its osquery capabilities yet.';
+			if (!names.length) { $('summary').textContent += ' No inventory data has been collected.'; return; }
+			names.forEach(function (n) {
+				var o = document.createElement('option');
+				o.value = n; o.textContent = n + ' (' + queries[n].length + ')'; $('queryName').appendChild(o);
+			});
+			var wanted = new URLSearchParams(window.location.search).get('query');
+			if (wanted && queries[wanted]) $('queryName').value = wanted;
+			show();
+		}).catch(function (err) { alert(MPHttp.errorMessage(err)); });
+
+		$('queryName').addEventListener('change', show);
+	}());
+	</script>
+{% endblock %}

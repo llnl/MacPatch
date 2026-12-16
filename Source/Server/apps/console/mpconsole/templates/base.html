@@ -35,6 +35,7 @@
 			$('#modaliFrame').remove();
 			$('#modalDialog').removeClass("modal-wide");
 			$('#modalDialog').removeClass("modal-mid");
+			$('#modalDialog').removeClass("modal-sm-form");
 			$('#modalHeader').removeClass('panel-heading');
 			$('#modalContent').removeClass('panel-danger');
 			$('#modalFooter').show();
@@ -147,6 +148,8 @@
 					<div class="collapse-inner">
 						<a class="collapse-item" href="{{ url_for('osquery.packsPage') }}"><i class="fa fa-cubes fa-fw"></i> Query Packs</a>
 						<a class="collapse-item" href="{{ url_for('osquery.queriesPage') }}"><i class="fa fa-terminal fa-fw"></i> Queries</a>
+						<a class="collapse-item" href="{{ url_for('osquery.searchPage') }}"><i class="fa fa-search fa-fw"></i> Search Data</a>
+						<a class="collapse-item" href="{{ url_for('osquery.changesPage') }}"><i class="fa fa-history fa-fw"></i> Changes</a>
 					</div>
 				</div>
 			</li>

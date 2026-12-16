@@ -1190,9 +1190,10 @@ def patchGroupContentSelect(group_id):
 
 	# Each row done on its own is one database round trip (about 0.1 to 0.2s each when MySQL runs in Docker),
 	# so a group of 800 patches took minutes. Insert and delete in a few statements instead.
-	for start in range(0, len(_toAdd), 500):
-		db.session.execute(MpPatchGroupPatches.__table__.insert(),
-			[{'patch_group_id': group_id, 'patch_id': pid} for pid in _toAdd[start:start + 500]])
+	# Inserts go through the ORM, not a bulk Table.insert(): change_log needs the generated rid of every new row,
+	# and a plain executemany insert does not return them (RuntimeError: Cannot identify inserted rows).
+	db.session.add_all([MpPatchGroupPatches(patch_group_id=group_id, patch_id=pid) for pid in _toAdd])
+	db.session.flush()
 
 	for start in range(0, len(_toRemove), 500):
 		db.session.execute(MpPatchGroupPatches.__table__.delete().where(
@@ -1337,6 +1338,8 @@ def customRowForPatch(p):
 	row["type"] = "1"
 	row["url"] = p.pkg_url or "NA"
 	row["size"] = p.pkg_size
+	row["quitApp"] = "1" if p.pkg_quit_app else "0"
+	row["quitAppName"] = p.pkg_quit_app_name or "NA"
 	row["baseline"] = "0"
 	return row
 

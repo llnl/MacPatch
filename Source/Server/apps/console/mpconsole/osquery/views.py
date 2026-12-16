@@ -17,6 +17,9 @@ Query editor (admin right or local admin)
     DELETE /osquery/queries/<id>                also takes it out of every pack
     A query belongs to the library; packs only list queries. Query names are unique.
 Reports (any signed in user)
+    Pages: /osquery/search, /osquery/host/<cuuid>, /osquery/changes (sidebar section Inventory)
+    GET /osquery/search/queries                 names of the queries that have data
+    GET /osquery/search/data?query=&q=&cuuid=&limit=   rows of one query across hosts, q matches the host name or any value
     GET /osquery/apps?bundle_id=&name=          who has an app, with versions
     GET /osquery/client/<cuuid>                 current inventory of one client, grouped by query
     GET /osquery/history?client_id=&query=&days=&limit=
@@ -25,7 +28,7 @@ import re
 from datetime import datetime, timedelta
 
 from flask import jsonify, render_template, request
-from sqlalchemy import desc, select
+from sqlalchemy import Text, cast, desc, or_, select
 
 from . import osquery
 from mpconsole.app import db
@@ -418,6 +421,73 @@ def _like(value):
 	return '%' + value.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
 
 
+SEARCH_LIMIT = 5000
+
+
+@osquery.route('/search', methods=['GET'])
+@login_required
+def searchPage():
+	return render_template('osquery/search.html', title='Inventory Search', limit=SEARCH_LIMIT)
+
+
+@osquery.route('/host/<string:cuuid>', methods=['GET'])
+@login_required
+def hostPage(cuuid):
+	if len(cuuid) > 64:
+		return 'Invalid client id.', 404
+	client = MpClient.query.filter(MpClient.cuuid == cuuid).first()
+	return render_template('osquery/host.html', title='Host Inventory', cuuid=cuuid,
+						   hostname=client.hostname if client else cuuid)
+
+
+@osquery.route('/changes', methods=['GET'])
+@login_required
+def changesPage():
+	return render_template('osquery/changes.html', title='Inventory Changes', limit=SEARCH_LIMIT)
+
+
+@osquery.route('/search/queries', methods=['GET'])
+@login_required
+def searchQueries():
+	names = {n for (n,) in db.session.execute(select(InvCurrent.query_name).distinct())}
+	return jsonify(data=sorted(names))
+
+
+@osquery.route('/search/data', methods=['GET'])
+@login_required
+def searchData():
+	"""Rows of ONE query across hosts. The query name is required so the search always starts from the query_name index."""
+	query = (request.args.get('query') or '').strip()
+	if not NAME.match(query):
+		return _bad('query is required.')
+	text = (request.args.get('q') or '').strip()
+	cuuid = (request.args.get('cuuid') or '').strip()
+	limit = min(max(request.args.get('limit', SEARCH_LIMIT, type=int), 1), SEARCH_LIMIT)
+
+	stmt = (select(MpClient.cuuid, MpClient.hostname, InvCurrent.data, InvCurrent.first_seen, InvCurrent.last_seen)
+			.join(MpClient, MpClient.cuuid == InvCurrent.client_id)
+			.where(InvCurrent.query_name == query))
+	if cuuid:
+		stmt = stmt.where(InvCurrent.client_id == cuuid)
+	if text:
+		pattern = _like(text)
+		stmt = stmt.where(or_(MpClient.hostname.like(pattern, escape='\\'),
+							  cast(InvCurrent.data, Text).like(pattern, escape='\\')))
+	# one more than the limit, to tell the page the result was cut
+	rows = db.session.execute(stmt.order_by(MpClient.hostname).limit(limit + 1)).all()
+	truncated = len(rows) > limit
+	rows = rows[:limit]
+
+	columns = []
+	for r in rows:
+		for k in (r.data or {}):
+			if k not in columns:
+				columns.append(k)
+	return jsonify(columns=columns, truncated=truncated, limit=limit,
+				   data=[dict(r.data or {}, _cuuid=r.cuuid, _hostname=r.hostname,
+							  _first_seen=str(r.first_seen), _last_seen=str(r.last_seen)) for r in rows])
+
+
 @osquery.route('/apps', methods=['GET'])
 @login_required
 def appSearch():
@@ -461,12 +531,14 @@ def clientInventory(cuuid):
 @login_required
 def history():
 	days = min(max(request.args.get('days', 30, type=int), 1), 3650)
-	limit = min(max(request.args.get('limit', 500, type=int), 1), 5000)
+	limit = min(max(request.args.get('limit', 500, type=int), 1), SEARCH_LIMIT)
 	stmt = select(InvHistory).where(InvHistory.ts >= datetime.now() - timedelta(days=days))
 	for arg, col in (('client_id', InvHistory.client_id), ('query', InvHistory.query_name), ('action', InvHistory.action)):
 		v = request.args.get(arg)
 		if v:
 			stmt = stmt.where(col == v)
 	rows = db.session.execute(stmt.order_by(desc(InvHistory.ts), desc(InvHistory.id)).limit(limit)).scalars().all()
-	return jsonify(data=[{'id': r.id, 'client_id': r.client_id, 'query': r.query_name, 'action': r.action,
-						  'data': r.data, 'ts': str(r.ts)} for r in rows])
+	names = dict(db.session.execute(select(MpClient.cuuid, MpClient.hostname)
+									.where(MpClient.cuuid.in_({r.client_id for r in rows}))).all()) if rows else {}
+	return jsonify(data=[{'id': r.id, 'client_id': r.client_id, 'hostname': names.get(r.client_id, ''), 'query': r.query_name,
+						  'action': r.action, 'data': r.data, 'ts': str(r.ts)} for r in rows])

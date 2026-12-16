@@ -25,7 +25,7 @@
 
 '''
     Script: MPSUSPatchSync
-    Version: 1.6.3
+    Version: 1.7.1
 
     Description: This Script read all of the patch information
     from the apple software update sucatlog files and post the
@@ -58,8 +58,8 @@
                 }
             ],
             "MPServerAddress":"localhost",
-            "MPServerPort":"2600",
-            "MPServerUseSSL": false
+            "MPServerPort":"3600",
+            "MPServerUseSSL": true
         }
     }
 '''
@@ -77,7 +77,10 @@ import sys
 import hashlib
 import plistlib
 import fnmatch
-import simplejson
+import urllib3
+from concurrent.futures import ThreadPoolExecutor
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 from dotenv import dotenv_values
 
 MP_SRV_BASE  = "/opt/MacPatch/Server"
@@ -104,6 +107,11 @@ def readAPIKey():
 
 wsPostKey       = readAPIKey()
 
+# Seconds to wait for Apple and for the MacPatch server, so a stuck connection cannot hang the job
+HTTP_TIMEOUT    = 30
+# Distribution files are fetched this many at a time
+FETCH_WORKERS   = 8
+
 # Do not Change
 susConfig = {}
 wsPostAPIURI    = '/api/v1/sus/patches/apple'
@@ -112,6 +120,21 @@ wsPostVersion   = "1.0.0"
 # --------------------------------------------
 # Define Main Methods
 # --------------------------------------------
+
+def newSession():
+    """A requests session that reuses connections and retries Apple's occasional 5xx / dropped connections."""
+    session = requests.Session()
+    retry = Retry(total=3, backoff_factor=1, status_forcelist=(500, 502, 503, 504), allowed_methods=('GET',))
+    adapter = HTTPAdapter(max_retries=retry, pool_connections=FETCH_WORKERS, pool_maxsize=FETCH_WORKERS)
+    session.mount('http://', adapter)
+    session.mount('https://', adapter)
+    return session
+
+httpSession = newSession()
+
+def b64text(text):
+    """Base64 of text as a str. A str serializes to JSON everywhere, bytes does not."""
+    return base64.b64encode(text.encode('utf-8')).decode('ascii')
 
 def createWSApiKeyHash(key, datetimestamp):
 
@@ -139,7 +162,11 @@ def readDistributionFile(distURL):
     distData['title'] = ''
     distData['description'] = ''
 
-    r = requests.get(distURL)
+    try:
+        r = httpSession.get(distURL, timeout=HTTP_TIMEOUT)
+    except requests.exceptions.RequestException as e:
+        logger.error("Error reading distribution file (%s): %s" % (distURL, e))
+        return distData
     if r.status_code == requests.codes.ok:
 
         root = ET.fromstring(r.text.encode('utf-8'))
@@ -181,7 +208,7 @@ def readDistributionFile(distURL):
                 _desc = re.findall(r'(?<="SU_DESCRIPTION" =).?\'(.*)(?<=</html>)', _strings, re.DOTALL | re.MULTILINE)
                 if len(_desc) >= 1:
                     descASCII = _desc[0].encode('ascii', 'ignore').decode('ascii')
-                    distData['description'] = base64.b64encode(descASCII.encode('utf-8'))
+                    distData['description'] = b64text(descASCII)
 
         # Some of apples patches now have a space where the version number
         # would go, patch wont install without the space
@@ -191,7 +218,7 @@ def readDistributionFile(distURL):
             distData['suname'] = distData['name'] + "-" + distData['version']
 
     else:
-        print("Error reading distribution file ({}).".format(distURL))
+        logger.error("Error reading distribution file (%s), HTTP %s." % (distURL, r.status_code))
 
     return distData
 
@@ -201,41 +228,55 @@ def postDataToWebService(patches, config):
     if config['MPServerUseSSL'] == True:
         httpPrefix = "https"
 
-    dt      = datetime.datetime.now()
-    dts     = "%s%s%s%s%s" % (dt.year, dt.month, dt.day, dt.hour, dt.minute)
+    # Zero padded, so Jan 11 01:05 and Nov 1 01:05 cannot produce the same value. The server hashes it as received.
+    dts     = datetime.datetime.now().strftime('%Y%m%d%H%M')
     if not wsPostKey:
         logger.error("MP_API_KEY is not set in " + mpGlobalFile + ", unable to post patch data.")
         print("MP_API_KEY is not set in " + mpGlobalFile)
-        return
+        return False
     apiKey  = createWSApiKeyHash(wsPostKey,dts)
     _url    = httpPrefix + "://" + str(config['MPServerAddress']) + ":" + str(config['MPServerPort']) + wsPostAPIURI
     logger.debug("Post URL: "+ _url)
 
-    payload = {'type': 'json' , 'data': simplejson.dumps(patches)}
+    payload = {'type': 'json' , 'data': json.dumps(patches)}
     headers = {'X-API-Key': apiKey, 'MPVersion-API': wsPostVersion, 'X-API-TS': dts, 'X-AGENT-ID': 'MacPatch', 'X-AGENT-VER': '99'}
 
+    # TLS is checked unless the config sets "MPServerVerifySSL": false (a self-signed server certificate)
+    verify = config.get('MPServerVerifySSL', True)
+    if not verify:
+        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
     try:
-        request = requests.post(_url, data=payload, verify=False, headers=headers)
-        print(request.status_code)
-        #if request.status_code == requests.codes.ok:
+        request = requests.post(_url, data=payload, verify=verify, headers=headers, timeout=HTTP_TIMEOUT)
+        logger.debug("Post status code: %s" % request.status_code)
         if request.status_code in [200, 201, 202]:
             logger.info("Data post was successful.")
             logger.info(request.text)
-        else:
-            logger.error("Data post was not successful.")
-            logger.error(request.text)
+            return True
+        logger.error("Data post was not successful (HTTP %s)." % request.status_code)
+        logger.error(request.text)
 
     except requests.exceptions.RequestException as e:
         logger.error(e)
 
+    return False
+
 def readSUSCatalogFile(sucatalog, filterList=[], asFile=False):
 
+    prefs = None
     if asFile:
-        prefs = plistlib.readPlist(sucatalog)
+        with open(sucatalog, 'rb') as fh:
+            prefs = plistlib.load(fh)
     else:
-        r = requests.get(sucatalog)
+        try:
+            r = httpSession.get(sucatalog, timeout=HTTP_TIMEOUT)
+        except requests.exceptions.RequestException as e:
+            logger.error("Unable to read catalog %s: %s" % (sucatalog, e))
+            return None
         if r.status_code == requests.codes.ok:
-            prefs = plistlib.loads(r.text.encode('utf-8'))
+            prefs = plistlib.loads(r.content)
+        else:
+            logger.error("Unable to read catalog %s, HTTP %s." % (sucatalog, r.status_code))
 
     if not prefs:
         return None
@@ -244,6 +285,17 @@ def readSUSCatalogFile(sucatalog, filterList=[], asFile=False):
     patches = []
 
     logger.info("Found " + str(len(productKeys)) + " to process." )
+
+    # The distribution files are the slow part (one request each), fetch them in parallel. Results keep
+    # the order of the catalog.
+    distURLs = {}
+    for key in productKeys:
+        dists = prefs['Products'][key].get("Distributions") or {}
+        url = dists.get('en') or dists.get('English') or ""
+        if url:
+            distURLs[key] = url
+    with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
+        distResults = dict(zip(distURLs.keys(), pool.map(readDistributionFile, distURLs.values())))
 
     for key in productKeys:
 
@@ -261,7 +313,7 @@ def readSUSCatalogFile(sucatalog, filterList=[], asFile=False):
             patch['size'] = '0'
 
         patch['title'] = 'NA'
-        patch['description'] = base64.b64encode('NA'.encode('utf-8'))
+        patch['description'] = b64text('NA')
         patch['name'] = ''
         patch['suname'] = 'NA'
         patch['restart'] = ''
@@ -282,9 +334,8 @@ def readSUSCatalogFile(sucatalog, filterList=[], asFile=False):
         else:
             patch['Distribution'] = ""
 
-        if len(patch['Distribution']) >= 1:
-            df = readDistributionFile(patch['Distribution'])
-            patch.update(df.copy())
+        if key in distResults:
+            patch.update(distResults[key].copy())
 
         # Make sure we dont have an empty patch name
         if len(patch['name']) <= 2:
@@ -295,7 +346,7 @@ def readSUSCatalogFile(sucatalog, filterList=[], asFile=False):
 
         # If we end up with a empty title check to see if we got one from the dist file
         if patch['title'] == 'NA':
-            if patch['titleAlt'] != 'NA':
+            if patch.get('titleAlt', 'NA') != 'NA':
                 patch['title'] = patch['titleAlt']
 
 
@@ -303,7 +354,6 @@ def readSUSCatalogFile(sucatalog, filterList=[], asFile=False):
         patch.pop("ServerMetadataURL", None)
         patch.pop("Distribution", None)
 
-        #print patch
         containsFilterItem = False
         if len(filterList) >= 1:
             for f in filterList:
@@ -316,9 +366,6 @@ def readSUSCatalogFile(sucatalog, filterList=[], asFile=False):
 
         if containsFilterItem == False:
             logger.info("Adding patch: " + str(patch['suname']))
-            print(("Adding patch: " + str(patch['suname'])))
-            if 'Sur-' in patch['suname']:
-                print("{}".format(patch))
             patches.append(patch)
         else:
             logger.info("Excluding patch: " + str(patch['suname']))
@@ -332,7 +379,9 @@ def main():
     parser.add_argument('--debug', help='Set log level to debug', action='store_true')
     parser.add_argument('--data', help="JSON results file", required=False)
     parser.add_argument('--save', help='Saves patches as JSON file', action='store_true')
+    parser.add_argument('--out', help='File --save writes to', required=False, default='/tmp/SUSPatches.json')
     parser.add_argument('--noPost', help='Does not post patches to server', action='store_true')
+    parser.add_argument('--echo', help='Also show the log output on the console', action='store_true')
     args = parser.parse_args()
 
     # Setup Logging
@@ -341,6 +390,12 @@ def main():
         formatter = logging.Formatter('%(asctime)s %(levelname)s --- %(message)s')
         hdlr.setFormatter(formatter)
         logger.addHandler(hdlr)
+
+        if args.echo:
+            # Same lines, same format and same level as the log file
+            echo = logging.StreamHandler(sys.stdout)
+            echo.setFormatter(formatter)
+            logger.addHandler(echo)
 
         if args.debug:
             logger.setLevel(logging.DEBUG)
@@ -359,8 +414,8 @@ def main():
             print("Unable to open " + args.config +". File not found.")
             sys.exit(1)
 
-        json_data_fh = open(args.config).read()
-        config_data = json.loads(json_data_fh)
+        with open(args.config) as fh:
+            config_data = json.load(fh)
         if "settings" in config_data:
             settings = config_data['settings']
         else:
@@ -374,8 +429,8 @@ def main():
 
     if args.data != None:
         if os.path.exists(args.data):
-            file = open(args.data, 'r')
-            patches = json.loads(file.read())
+            with open(args.data, 'r') as fh:
+                patches = json.load(fh)
         else:
             print("Unable to open " + args.data +". File not found.")
             sys.exit(1)
@@ -383,24 +438,22 @@ def main():
         # Build the Catalogs Array to get the Patches from
         catalogs = []
         if 'Catalogs' in settings:
-            if 'ASUSServerPort' in settings:
-                _port = settings['ASUSServerPort']
-            else:
-                _port = 80
+            # The port may be a number or a string in the config
+            _port = int(settings.get('ASUSServerPort', 80))
 
             for cat in settings['Catalogs']:
-                if 'enabled' in cat:
-                    if cat['enabled'] == True:
-                        if _port != 80:
-                            catStr = "http://"+settings['ASUSServer']+":"+settings['ASUSServerPort']+cat['catalogurl']
-                        else:
-                            catStr = "http://"+settings['ASUSServer']+cat['catalogurl']
+                if cat.get('enabled') == True:
+                    if _port != 80:
+                        catStr = "http://%s:%d%s" % (settings['ASUSServer'], _port, cat['catalogurl'])
+                    else:
+                        catStr = "http://%s%s" % (settings['ASUSServer'], cat['catalogurl'])
 
-                        catalogs.append(catStr)
+                    catalogs.append(catStr)
 
         else:
             logger.error('Cant find Catalogs key.')
-            sys.exit(0)
+            print("Cant find Catalogs key in the config.")
+            sys.exit(1)
 
         # Read each catalog and parse each patch
         _patches = []
@@ -412,7 +465,15 @@ def main():
             else:
                 _patches = readSUSCatalogFile(catalog)
 
+            if _patches is None:
+                logger.error("Skipping catalog %s, it could not be read." % catalog)
+                continue
             patchesRaw.extend(_patches)
+
+        if not patchesRaw:
+            logger.error("No patches were read from any catalog, nothing to post.")
+            print("No patches were read from any catalog, nothing to post.")
+            sys.exit(1)
 
         # Remove any duplicate keys from the array before posting
         logger.info("Total patches found %d, begin removing duplicates." % len(patchesRaw))
@@ -425,12 +486,16 @@ def main():
         print("Posting patches to web service is disabled, using the --noPost arg.")
     else:
         logger.info("Posting patches to web service")
-        postDataToWebService(patches,settings)
+        posted = postDataToWebService(patches,settings)
 
     if args.save:
-        file = open("/tmp/SUSPatches.json", "w")
-        file.write(json.dumps(patches))
-        file.close()
+        with open(args.out, "w") as fh:
+            json.dump(patches, fh)
+        logger.info("Saved patches to " + args.out)
+
+    # A failed post is a failed run, so cron and monitoring see it
+    if not args.noPost and not posted:
+        sys.exit(1)
 
 if __name__ == '__main__':
     main()

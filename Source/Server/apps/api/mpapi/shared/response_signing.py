@@ -41,7 +41,7 @@ from cryptography.hazmat.primitives.asymmetric import padding
 from flask import request, current_app
 
 from mpapi.model import MpSiteKeys
-from mpapi.mplogger import log_Error
+from mpapi.mplogger import log_Error, log_Info
 
 PREFIX = '/api/v6/'
 
@@ -163,9 +163,14 @@ def signResponse(response):
 
 		mode = verifyMode()
 		body = response.get_data()
+		# HTTP carries no body for these, the server strips it after this hook, the agent hashes an empty one
+		if response.status_code in (204, 304) or response.status_code < 200 or request.method == 'HEAD':
+			body = b''
 		query = request.query_string.decode('utf-8', 'replace')
 		message = canonicalString(response.status_code, request.method, request.path, query, nonce, key_hash, mode, body)
 		signature = private_key.sign(message, padding.PKCS1v15(), hashes.SHA256())
+		log_Info('[ResponseSigning] status=%s path=%s query=%s body_len=%d body_sha256=%s.. key=%s' % (
+			response.status_code, request.path, query, len(body), hashlib.sha256(body).hexdigest()[:16], key_hash))
 	except Exception as e:
 		log_Error('[ResponseSigning] Failed to sign %s: %s' % (request.path, e))
 		return _unavailable(response)

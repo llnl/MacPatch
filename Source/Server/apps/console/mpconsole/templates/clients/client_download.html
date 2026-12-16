@@ -1,110 +1,78 @@
 <!DOCTYPE html>
 <html lang="en">
+    <head>
+        {% include 'includes/login_top_level.html' %}
+        <meta charset="utf-8" />
+        <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
+        <meta name="description" content="" />
+        <meta name="author" content="" />
+        <title>Client Download - MacPatch</title>
 
-<head>
+		<!-- Custom CSS -->
+		<link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}">
+		<link rel="stylesheet" href="{{ url_for('static', filename='css/llnl.css') }}">
 
-    <meta charset="utf-8">
-    <meta http-equiv="X-UA-Compatible" content="IE=edge">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="">
-    <meta name="author" content="">
+		<!-- Custom Fonts -->
+		<link href="{{ url_for('static', filename='yarn_components/@fortawesome/fontawesome-free/css/all.min.css') }}" rel="stylesheet" type="text/css">
+		<link href="{{ url_for('static', filename='yarn_components/@fortawesome/fontawesome-free/css/v4-shims.min.css') }}" rel="stylesheet" type="text/css">
 
-    <title>MacPatch - Admin Console</title>
-
-    <link href="{{ url_for('static', filename='css/sb-admin-2-bs5.min.css') }}" rel="stylesheet">
-
-
-
-    <!-- Custom Fonts -->
-    <link href="{{ url_for('static', filename='yarn_components/@fortawesome/fontawesome-free/css/all.min.css') }}" rel="stylesheet" type="text/css">
-    <link href="{{ url_for('static', filename='yarn_components/@fortawesome/fontawesome-free/css/v4-shims.min.css') }}" rel="stylesheet" type="text/css">
-
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}">
-
-    <script>
-        function downloadAgent(path) {
-            var iframe = document.getElementById('dlagent');
-            iframe.src = path;
-        }
-	</script>
-
-	<link href="{{ url_for('static', filename='css/bootstrap4-compat.css') }}" rel="stylesheet">
-	<link href="{{ url_for('static', filename='css/console-theme.css') }}" rel="stylesheet">
-	<meta name="csrf-token" content="{{ csrf_token() }}">
-</head>
-
-<body>
-
-    <div class="container">
-        <div class="row">
-            <div class="col-md-6 col-md-offset-3">
-                <div class="login-panel panel panel-default">
-                    <div class="panel-heading text-center">
-                        <img class="center-block" src="{{ url_for('static', filename='img/mp_3_icon_90.png') }}" />
-                        <h4 class="center-block">MacPatch Client Agent</h4>
-                    </div>
-                    <div class="panel-body">
-                        <div class="table-responsive">
-                            <table class="table table-bordered">
-                                <thead>
-                                    <tr>
-                                        <th>Agent</th>
-                                        <th>Version</th>
-                                        <th>Date</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {% for row in data %}
-                                    <tr>
-                                        <td>
-                                            <a href="#" onclick="downloadAgent('/mp-content/clients/{{row.puuid}}/MacPatch.pkg.zip');return false;">
-                                                <i class="fa fa-save"></i> MacPatch.pkg.zip
+		<script>
+			function downloadAgent(path) {
+				var iframe = document.getElementById('dlagent');
+				iframe.src = path;
+			}
+		</script>
+    </head>
+    <body>
+        <div id="layoutAuthentication">
+            <div id="layoutAuthentication_content">
+                <main>
+                    <div class="container">
+                        <div class="row justify-content-center">
+                            <div class="col-lg-5">
+                                <div class="card shadow-lg border-0 rounded-lg mt-5">
+                                    <div class="card-header">
+										<img class="center-block" src="{{ url_for('static', filename='img/mp_3_icon_90.png') }}" alt="Logo" style="width:72px; height:72px; border-radius: 50%;">
+										<h3 class="text-center font-weight-light my-4">MacPatch Client Agent</h3>
+									</div>
+                                    <div class="card-body">
+                                        <div class="list-group">
+                                            {% for row in data %}
+                                            <a href="#" class="list-group-item list-group-item-action"
+                                               onclick="downloadAgent('/mp-content/clients/{{row.puuid}}/MacPatch.pkg.zip');return false;">
+                                                <div class="d-flex justify-content-between align-items-center">
+                                                    <span><i class="fa fa-save"></i> MacPatch.pkg.zip</span>
+                                                    <span class="badge bg-secondary">{{row.version}}</span>
+                                                </div>
+                                                <small class="text-muted">{{row.mdate}}</small>
                                             </a>
-                                        </td>
-                                        <td>{{row.version}}</td>
-                                        <td>{{row.mdate}}</td>
-                                    </tr>
-                                    {% endfor %}
-                                </tbody>
-                            </table>
+                                            {% else %}
+                                            <div class="list-group-item text-muted text-center">No agent available</div>
+                                            {% endfor %}
+                                        </div>
+                                        <iframe id="dlagent" style="display:none;"></iframe>
+                                    </div>
+                                    <div class="card-footer text-center py-3">
+                                        <a href="{{ url_for('main.index') }}">
+                                            <h6>MacPatch Console</h6>
+                                        </a>
+                                        {% with messages = get_flashed_messages() %}
+                                            {% if messages %}
+                                                {% for message in messages %}
+                                                    <p>{{ message }}</p>
+                                                {% endfor %}
+                                            {% endif %}
+                                        {% endwith %}
+                                    </div>
+                                </div>
+                            </div>
                         </div>
-                        <iframe id="dlagent" style="display:none;"></iframe>
                     </div>
-                    <div class="panel-footer text-center">
-                        <!-- <a href="/auth/login"> -->
-                        <a href="{{ url_for('main.index') }}">
-                            <h5>MacPatch Console</h5>
-                        </a>
-                    </div>
-                </div>
+                </main>
             </div>
         </div>
-            <div class="row">
-                <div class="col-md-6 col-md-offset-3">
-                    <article class="flashes">
-                        {% with messages = get_flashed_messages() %}
-                          {% if messages %}
-                            <ul>
-                            {% for message in messages %}
-                              <li>{{ message }}</li>
-                            {% endfor %}
-                            </ul>
-                          {% endif %}
-                        {% endwith %}
-                    </article>
-                </div>
-            </div>
-
-    </div>
-
-    <!-- jQuery -->
-    <script src="{{ url_for('static', filename='yarn_components/jquery/dist/jquery.min.js') }}"></script>
-	<script src="{{ url_for('static', filename='static_components/macpatch/session-navigation.js') }}"></script>
-
-    <script src="{{ url_for('static', filename='static_components/bootstrap5/bootstrap.bundle.min.js') }}"></script>
-
-
-
-</body>
-
+        <!-- Bootstrap Core JavaScript -->
+        <script src="{{ url_for('static', filename='static_components/bootstrap5/bootstrap.bundle.min.js') }}"></script>
+    </body>
 </html>

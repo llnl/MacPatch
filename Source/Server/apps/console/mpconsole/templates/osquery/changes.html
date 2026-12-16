@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+
+{% block styles %}
+	{{ super() }}
+	<link href="{{ url_for('static', filename='yarn_components/bootstrap-table/dist/bootstrap-table.css') }}" rel="stylesheet">
+{% endblock %}
+
+{% block pageHeader %}
+	{{ title }}
+{% endblock %}
+
+{% block bodyPanel %}
+	<div id="toolbar" class="d-flex align-items-center gap-2">
+		<select id="days" class="form-select form-select-sm" style="width:auto" title="How far back">
+			<option value="1">Last day</option>
+			<option value="7">Last 7 days</option>
+			<option value="30" selected>Last 30 days</option>
+			<option value="90">Last 90 days</option>
+			<option value="365">Last year</option>
+		</select>
+		<select id="queryName" class="form-select form-select-sm" style="width:auto" title="Only one query"><option value="">All queries</option></select>
+		<select id="action" class="form-select form-select-sm" style="width:auto" title="Added or removed">
+			<option value="">Added and removed</option><option value="added">Added</option><option value="removed">Removed</option>
+		</select>
+		<input id="clientId" type="hidden" value="">
+		<span id="clientBadge" class="badge text-bg-secondary d-none" style="cursor:pointer" title="Click to show every host"></span>
+	</div>
+	<div id="notice" class="text-muted small my-1"></div>
+	<table id="table" class="table table-bordered table-sm table-striped" data-toolbar="#toolbar" data-show-export="true"></table>
+{% endblock %}
+
+{% block javascript %}
+	{{ super() }}
+	<script src="{{ url_for('static', filename='yarn_components/bootstrap-table/dist/bootstrap-table.min.js') }}"></script>
+	<script src="{{ url_for('static', filename='yarn_components/bootstrap-table/dist/extensions/export/bootstrap-table-export.min.js') }}"></script>
+	<script src="{{ url_for('static', filename='yarn_components/tableexport.jquery.plugin/tableExport.min.js') }}"></script>
+	<script>
+	(function () {
+		function $(id) { return document.getElementById(id); }
+		var LIMIT = {{ limit | tojson }};
+
+		function summary(d) {
+			var keys = ['name', 'bundle_identifier', 'bundle_short_version', 'version', 'path'];
+			var parts = [];
+			keys.forEach(function (k) { if (d && d[k]) parts.push(d[k]); });
+			return parts.length ? parts.join(' / ') : JSON.stringify(d);
+		}
+
+		var table = MPTable.create('#table', {
+			columnsKey: 'inventory-changes',
+			pagination: true, pageSize: 25, sidePagination: 'client', search: true, showRefresh: false,
+			sortable: true, showColumns: true, exportDataType: 'all', exportTypes: ['json', 'csv', 'excel'],
+			columns: [
+				{ field: 'ts', title: 'When', sortable: true },
+				{ field: 'hostname', title: 'Host', sortable: true,
+				  formatter: function (v, row) { return '<a href="/osquery/host/' + encodeURIComponent(row.client_id) + '">' + MPTable.escape(v || row.client_id) + '</a>'; } },
+				{ field: 'query', title: 'Query', sortable: true },
+				{ field: 'action', title: 'Change', sortable: true,
+				  formatter: function (v) { return v === 'added' ? '<span class="text-success">Added</span>' : '<span class="text-danger">Removed</span>'; } },
+				{ field: 'detail', title: 'Row', sortable: true },
+				{ field: 'raw', title: 'All values', visible: false }
+			],
+			data: []
+		});
+
+		function run() {
+			var p = new URLSearchParams({ days: $('days').value, limit: LIMIT });
+			if ($('queryName').value) p.set('query', $('queryName').value);
+			if ($('action').value) p.set('action', $('action').value);
+			if ($('clientId').value) p.set('client_id', $('clientId').value);
+			$('notice').textContent = 'Loading…';
+			MPHttp.getJSON('/osquery/history?' + p.toString()).then(function (r) {
+				table.load(r.data.map(function (h) {
+					h.detail = summary(h.data); h.raw = JSON.stringify(h.data); return h;
+				}));
+				$('notice').textContent = r.data.length + ' change' + (r.data.length === 1 ? '' : 's') +
+					(r.data.length >= LIMIT ? ' (cut at ' + LIMIT + ', narrow the filters to see the rest)' : '');
+			}).catch(function (err) { $('notice').textContent = ''; alert(MPHttp.errorMessage(err)); });
+		}
+
+		['days', 'queryName', 'action'].forEach(function (id) { $(id).addEventListener('change', run); });
+		$('clientBadge').addEventListener('click', function () {
+			$('clientId').value = ''; $('clientBadge').classList.add('d-none'); run();
+		});
+
+		// /osquery/changes?client_id=<cuuid>&query=apps
+		var p = new URLSearchParams(window.location.search);
+		if (p.get('client_id')) {
+			$('clientId').value = p.get('client_id');
+			$('clientBadge').textContent = 'Host ' + p.get('client_id') + '  ×';
+			$('clientBadge').classList.remove('d-none');
+		}
+		MPHttp.getJSON('/osquery/search/queries').then(function (r) {
+			r.data.forEach(function (n) {
+				var o = document.createElement('option'); o.value = n; o.textContent = n; $('queryName').appendChild(o);
+			});
+			if (p.get('query')) $('queryName').value = p.get('query');
+			run();
+		}).catch(function () { run(); });
+	}());
+	</script>
+{% endblock %}

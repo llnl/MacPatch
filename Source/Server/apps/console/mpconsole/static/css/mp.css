@@ -20,6 +20,15 @@
 	width: 780px !important;
 }
 
+.modal.modal-sm-form .modal-dialog {
+	width: 520px;
+	max-width: 95vw;
+}
+
+.modal.modal-sm-form .modal-body {
+	height: auto;
+}
+
 .modal.modal-mid-wide .modal-dialog {
   width: 900px;
 }

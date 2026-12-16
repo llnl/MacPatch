@@ -367,15 +367,26 @@
 								<label>Quit Application</label>
 							</div>
 							<div class="col-md-7">
-								<select name="pkg_useS3" size="1">
-									<option value="0" {% if data.pkg_useS3 == 0 %} Selected {% endif %}>No</option>
-									<option value="1" {% if data.pkg_useS3 == 1 %} Selected {% endif %}>Yes</option>
+								<select name="pkg_quit_app" id="pkg_quit_app" size="1">
+									<option value="0" {% if (data.pkg_quit_app or 0) == 0 %} Selected {% endif %}>No</option>
+									<option value="1" {% if (data.pkg_quit_app or 0) == 1 %} Selected {% endif %}>Yes</option>
 								</select>
 							</div>
 							<div class="col-md-2">
 								<small>
                                     Note: This will prompt a user to quit an app before it's patched.
                                 </small>
+							</div>
+						</div>
+                        <div class="row top-buffer">
+							<div class="col-md-2">
+								<label>Quit App, Name</label>
+							</div>
+							<div class="col-md-7">
+								<input type="text" name="pkg_quit_app_name" id="pkg_quit_app_name" SIZE="80" maxlength="255" value="{{data.pkg_quit_app_name or ''}}">
+							</div>
+							<div class="col-md-2">
+								<small>(e.g. Google Chrome) The application the agent prompts about and quits.</small>
 							</div>
 						</div>
 						<div class="row top-buffer">

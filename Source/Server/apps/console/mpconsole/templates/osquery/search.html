@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+
+{% block styles %}
+	{{ super() }}
+	<link href="{{ url_for('static', filename='yarn_components/bootstrap-table/dist/bootstrap-table.css') }}" rel="stylesheet">
+{% endblock %}
+
+{% block pageHeader %}
+	{{ title }}
+{% endblock %}
+
+{% block bodyPanel %}
+	<div id="toolbar" class="d-flex align-items-center gap-2">
+		<select id="queryName" class="form-select form-select-sm" style="width:auto" title="The query whose data to search"></select>
+		<input id="searchText" type="search" class="form-control form-control-sm" style="width:20rem"
+			   placeholder="Host name or any value" title="Matches the host name or any value of a row">
+		<button id="searchButton" type="button" class="btn btn-default btn-sm" title="Search"><i class="fa fa-search"></i></button>
+	</div>
+	<div id="notice" class="text-muted small my-1"></div>
+	<table id="table" class="table table-bordered table-sm table-striped" data-toolbar="#toolbar" data-show-export="true"></table>
+{% endblock %}
+
+{% block javascript %}
+	{{ super() }}
+	<script src="{{ url_for('static', filename='yarn_components/bootstrap-table/dist/bootstrap-table.min.js') }}"></script>
+	<script src="{{ url_for('static', filename='yarn_components/bootstrap-table/dist/extensions/export/bootstrap-table-export.min.js') }}"></script>
+	<script src="{{ url_for('static', filename='yarn_components/tableexport.jquery.plugin/tableExport.min.js') }}"></script>
+	<script>
+	(function () {
+		function $(id) { return document.getElementById(id); }
+		var LIMIT = {{ limit | tojson }};
+		var current = null;     // the table, rebuilt when the columns change
+
+		function link(value, row) {
+			return '<a href="/osquery/host/' + encodeURIComponent(row._cuuid) + '">' + MPTable.escape(value || row._cuuid) + '</a>';
+		}
+
+		function build(query, columns, rows) {
+			var cols = [{ field: '_hostname', title: 'Host', sortable: true, formatter: link }]
+				.concat(columns.map(function (c) { return { field: c, title: c, sortable: true }; }))
+				.concat([{ field: '_last_seen', title: 'Last Seen', sortable: true }]);
+			if (current) { $('table').innerHTML = ''; window.jQuery('#table').bootstrapTable('destroy'); }
+			current = MPTable.create('#table', {
+				columnsKey: 'inventory-search:' + query.replace(/[^A-Za-z0-9_.-]/g, '_'),
+				pagination: true, pageSize: 25, sidePagination: 'client', search: false, showRefresh: false,
+				sortable: true, showColumns: true, exportDataType: 'all', exportTypes: ['json', 'csv', 'excel'],
+				columns: cols, data: rows
+			});
+		}
+
+		function run() {
+			var query = $('queryName').value;
+			if (!query) return;
+			var url = '/osquery/search/data?query=' + encodeURIComponent(query) + '&q=' + encodeURIComponent($('searchText').value.trim());
+			$('notice').textContent = 'Searching…';
+			MPHttp.getJSON(url).then(function (r) {
+				build(query, r.columns, r.data);
+				$('notice').textContent = r.data.length + ' row' + (r.data.length === 1 ? '' : 's') +
+					(r.truncated ? ' (cut at ' + LIMIT + ', narrow the search to see the rest)' : '');
+			}).catch(function (err) { $('notice').textContent = ''; alert(MPHttp.errorMessage(err)); });
+		}
+
+		$('searchButton').addEventListener('click', run);
+		$('searchText').addEventListener('keydown', function (e) { if (e.key === 'Enter') run(); });
+		$('queryName').addEventListener('change', run);
+
+		MPHttp.getJSON('/osquery/search/queries').then(function (r) {
+			if (!r.data.length) { $('notice').textContent = 'No inventory data has been collected yet.'; return; }
+			r.data.forEach(function (n) {
+				var o = document.createElement('option'); o.value = n; o.textContent = n; $('queryName').appendChild(o);
+			});
+			// /osquery/search?query=apps&q=Safari
+			var p = new URLSearchParams(window.location.search);
+			if (p.get('query') && r.data.indexOf(p.get('query')) >= 0) $('queryName').value = p.get('query');
+			if (p.get('q')) $('searchText').value = p.get('q');
+			run();
+		}).catch(function (err) { alert(MPHttp.errorMessage(err)); });
+	}());
+	</script>
+{% endblock %}

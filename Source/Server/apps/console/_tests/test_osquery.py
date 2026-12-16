@@ -194,6 +194,35 @@ def test_reports(plain):
     assert len(h) == 1 and h[0]['action'] == 'added'
 
 
+def test_search_and_pages(plain):
+    seed_rows()
+    db.session.add(m.InvCurrent(client_id='C1', query_name='os_version', row_hash='o' * 64, first_seen=datetime.now(),
+                                last_seen=datetime.now(), data={'name': 'macOS', 'version': '27.3'}))
+    db.session.commit()
+    assert plain.get('/osquery/search/queries').get_json()['data'] == ['apps', 'os_version']
+
+    r = plain.get('/osquery/search/data?query=apps').get_json()
+    assert [x['_hostname'] for x in r['data']] == ['mac1', 'mac2'] and not r['truncated']
+    assert set(r['columns']) == {'name', 'bundle_identifier', 'bundle_short_version'}
+    assert [x['_hostname'] for x in plain.get('/osquery/search/data?query=apps&q=16.0').get_json()['data']] == ['mac1']   # any value
+    assert [x['_hostname'] for x in plain.get('/osquery/search/data?query=apps&q=MAC2').get_json()['data']] == ['mac2']   # host name
+    assert plain.get('/osquery/search/data?query=apps&q=%25').get_json()['data'] == []                                    # wildcard is escaped
+    assert [x['_hostname'] for x in plain.get('/osquery/search/data?query=apps&cuuid=C2').get_json()['data']] == ['mac2']
+    assert plain.get('/osquery/search/data').status_code == 400
+    assert plain.get('/osquery/search/data?query=bad name').status_code == 400
+    assert plain.get('/osquery/search/data?query=os_version').get_json()['data'][0]['version'] == '27.3'   # other queries work too
+
+    cut = plain.get('/osquery/search/data?query=apps&limit=1').get_json()
+    assert len(cut['data']) == 1 and cut['truncated'] and cut['limit'] == 1
+    assert plain.get('/osquery/search/data?query=apps&limit=99999').get_json()['limit'] == 5000                # capped
+
+    assert plain.get('/osquery/history?client_id=C1').get_json()['data'][0]['hostname'] == 'mac1'
+    for url in ('/osquery/search', '/osquery/changes', '/osquery/host/C1', '/osquery/host/unknown'):
+        assert plain.get(url).status_code == 200, url
+    assert b'mac1' in plain.get('/osquery/host/C1').data
+    assert plain.get('/osquery/host/' + 'x' * 65).status_code == 404
+
+
 def test_migration_runs_and_seeds():
     """upgrade() of 100019 on an empty SQLite database, twice (second run is a no-op), then downgrade()."""
     from alembic.migration import MigrationContext

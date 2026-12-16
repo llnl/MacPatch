@@ -46,8 +46,22 @@
 			.map(function (c) {
 				var col = { field: c.name, title: c.info, sortable: true, visible: hidden.indexOf(c.name) === -1 };
 				if (isAdmin && editors[c.name]) col.editable = editors[c.name];
+				if (c.name === 'pkg_size') {
+					col.formatter = formatSize;
+					col.sorter = function (a, b) { return (parseFloat(a) || 0) - (parseFloat(b) || 0); };
+				}
 				return col;
 			});
+
+		// pkg_size is stored in KB (file bytes / 1000), shown here as KB, MB or GB
+		function formatSize(value) {
+			var kb = parseFloat(value);
+			if (isNaN(kb) || kb <= 0) return '-';
+			var units = ['KB', 'MB', 'GB', 'TB'];
+			var i = 0;
+			while (kb >= 1000 && i < units.length - 1) { kb /= 1000; i++; }
+			return (i === 0 ? Math.round(kb) : kb.toFixed(1)) + ' ' + units[i];
+		}
 
 		var table = MPTable.create('#table', {
 			url: '/patches/custom/list',
@@ -93,7 +107,8 @@
 			if (!confirm('Are you sure you want to remove these patch(es)?')) return;
 			var ids = table.selectedIds('puuid');
 
-			MPHttp.delete('/patches/custom/delete', { patches: ids.toString() })
+			MPBusy.run(MPHttp.delete('/patches/custom/delete', { patches: ids.toString() }),
+				{ message: 'Deleting...', button: document.getElementById('delButton') })
 				.then(function () {
 					table.removeRows('puuid', ids);
 					alert('Patch(es) removed successfully.');

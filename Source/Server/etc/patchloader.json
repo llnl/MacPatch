@@ -4,14 +4,14 @@
 		"ASUSServer": "swscan.apple.com",
 		"Catalogs": [
 			{
-				"osver": "14",
-				"catalogurl":"/content/catalogs/others/index-14-13-12-10.16-10.15-10.14-10.13-10.12-10.11-10.10-10.9-mountainlion-lion-snowleopard-leopard.merged-1.sucatalog.gz",
+				"osver": "27",
+				"catalogurl":"/content/catalogs/others/index-27-26-15-14-13-12-10.16-10.15-10.14-10.13-10.12-10.11-10.10-10.9-mountainlion-lion-snowleopard-leopard.merged-1.sucatalog",
 				"enabled": true
 			}
 		],
 		"MPServerAddress":"127.0.0.1",
-		"MPServerPort":"3601",
-		"MPServerUseSSL": false,
+		"MPServerPort":"3600",
+		"MPServerUseSSL": true,
 		"filter": [
 				"Voice Update*",
 				"Multi-Lingual Voices",

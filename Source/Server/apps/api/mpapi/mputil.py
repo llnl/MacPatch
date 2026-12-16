@@ -23,7 +23,7 @@ from itsdangerous import BadSignature, SignatureExpired
 from werkzeug.security import check_password_hash
 
 import jwt
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from cryptography.exceptions import *
 from cryptography.hazmat.backends import default_backend
@@ -81,15 +81,20 @@ def isValidSignature(Signature, ClientID, Data, TimeStamp):
 		rec = qGet.asDict
 		cKey = rec['clientKey']
 
-		log_Debug('[isValidSignature][Data]: (%s)' % (str(Data)))
+		log_Debug('[isValidSignature][Data]: (%s)' % (Data))
 		log_Debug('[isValidSignature][Time]: (%s)' % (TimeStamp))
 
 		# SECURITY FIX: Check timestamp freshness to prevent replay attacks
+		# The agent sends X-API-TS as a UTC string ("yyyy-MM-dd HH:mm:00"), epoch seconds are accepted too.
+		# The HMAC below is always computed over the string exactly as received.
 		try:
 			request_timestamp = int(TimeStamp)
 		except (ValueError, TypeError):
-			log_Error("[isValidSignature] Invalid timestamp format: %s" % TimeStamp)
-			return False
+			try:
+				request_timestamp = int(datetime.strptime(str(TimeStamp), '%Y-%m-%d %H:%M:%S').replace(tzinfo=timezone.utc).timestamp())
+			except (ValueError, TypeError):
+				log_Error("[isValidSignature] Invalid timestamp format: %s" % TimeStamp)
+				return False
 
 		current_timestamp = int(time.time())
 		timestamp_window = current_app.config.get('SIGNATURE_TIMESTAMP_WINDOW', 300)  # Default 5 minutes
@@ -102,8 +107,14 @@ def isValidSignature(Signature, ClientID, Data, TimeStamp):
 					  f"Diff: {time_diff}s, Max: {timestamp_window}s")
 			return False
 
-		secret = bytes(cKey,'utf-8')
-		message_str = '%s-%s' % (str(Data), TimeStamp)
+		if isinstance(cKey, (bytes, bytearray)):
+			secret = bytes(cKey)
+		else:
+			secret = bytes(cKey, 'utf-8')
+		# A request body arrives as bytes, str() of that is "b'...'" and never matches what the agent signed
+		if isinstance(Data, (bytes, bytearray)):
+			Data = bytes(Data).decode('utf-8', 'replace')
+		message_str = '%s-%s' % (Data, TimeStamp)
 		message = bytes(message_str, 'utf-8')
 
 		log_Debug('[isValidSignature][secret]: (%s)' % (secret[-4:]))
@@ -118,7 +129,7 @@ def isValidSignature(Signature, ClientID, Data, TimeStamp):
 			return True
 		else:
 			log_Error("Signature hash verify failed.")
-			log_Error("%s == %s".format(Signature,xSigHash))
+			log_Error("Signature received (%s) expected (%s)" % (Signature, xSigHash))
 			return False
 	else:
 		return False

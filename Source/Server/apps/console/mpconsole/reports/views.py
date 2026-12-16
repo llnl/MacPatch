@@ -34,7 +34,7 @@ def get_allowed_tables():
             for row in result:
                 allowed.add(str(row[0]))
     except Exception as e:
-        logit(f"Error fetching allowed tables: {e}")
+        log_Error(f"Error fetching allowed tables: {e}")
 
     return allowed
 
@@ -530,7 +530,7 @@ def previewTableData(table_name):
         _limitCols = False
         validated_columns = []
 
-        if 'columns' in _form and _form['columns'] != "*":
+        if _form.get('columns', '').strip() not in ('', '*'):
             _limitCols = True
             validated_columns_str = validate_column_list(_form['columns'])
             validated_columns = [col.strip() for col in validated_columns_str.split(',')]
@@ -569,7 +569,7 @@ def previewTableData(table_name):
                 sql_query = text(f"SELECT {columns_to_select} FROM {validated_table} LIMIT 10")
 
         with db.engine.connect() as conn:
-            query_result = conn.execute(sql_query, params)
+            query_rows = conn.execute(sql_query, params).fetchall()
 
         # Get columns
         _columns = []
@@ -598,14 +598,14 @@ def previewTableData(table_name):
         # Query Preview Data
         _results = []
 
-        for row in query_result:
+        for row in query_rows:
             _row = {}
             if _limitCols:
                 for idx, val in enumerate(row):
                     _row[_columns[idx]] = val
             else:
                 for c in sorted(_columns):
-                    _row[c] = row[c]
+                    _row[c] = row._mapping[c]
             _results.append(_row)
 
         return json.dumps({'error': 0, 'data': _results, 'cols': _jColumns}, default=json_serial), 200
@@ -613,7 +613,7 @@ def previewTableData(table_name):
     except ValueError as ve:
         return json.dumps({'error': 1, 'message': str(ve), 'data': [], 'cols': []}, default=json_serial), 400
     except Exception as e:
-        logit(f"Error in previewTableData: {e}")
+        log_Exception(f"Error in previewTableData: {e}")
         return json.dumps({'error': 1, 'message': 'Database error', 'data': [], 'cols': []}, default=json_serial), 500
 
 

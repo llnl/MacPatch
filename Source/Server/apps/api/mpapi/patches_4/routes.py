@@ -342,6 +342,8 @@ class PatchGroupPatchesDyn(MPResource):
 					row["type"] = "1"
 					row["url"] = p['pkg_url'] or "NA"
 					row["size"] = p['pkg_size']
+					row["quitApp"] = "1" if p.get('pkg_quit_app') else "0"
+					row["quitAppName"] = p.get('pkg_quit_app_name') or "NA"
 					row["baseline"] = "0"
 					_results.append(row)
 

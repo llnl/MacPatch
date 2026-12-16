@@ -126,7 +126,7 @@ class User(UserMixin):
 
 	@password.setter
 	def password(self, password):
-		self.password_hash = generate_password_hash(password)
+		self.password_hash = generate_password_hash(password, method='pbkdf2:sha256')
 
 	def check_password(self, password):
 		return check_password_hash(self.password_hash, password)
@@ -518,6 +518,8 @@ class MpPatch(CommonBase):
 	pkg_env_var             = Column(String(255), info="Package Env")
 	pkg_useS3				= Column(INTEGER(1, unsigned=True), server_default="0", info="Active")
 	pkg_S3path 				= Column(String(255), info="S3 Path")
+	pkg_quit_app            = Column(INTEGER(1, unsigned=True), nullable=False, server_default="0", info="Quit Application")
+	pkg_quit_app_name       = Column(String(255), info="Quit Application Name")
 	cdate                   = Column(DateTime, server_default='1970-01-01 00:00:00', info="Create Date")
 	mdate                   = Column(DateTime, server_default='1970-01-01 00:00:00', info="Modify Date")
 
@@ -1144,7 +1146,7 @@ class AdmUsers(CommonBase, UserMixin):
 
 	@password.setter
 	def password(self, password):
-		self.user_pass = generate_password_hash(password)
+		self.user_pass = generate_password_hash(password, method='pbkdf2:sha256')
 
 	def check_password(self, password):
 		return check_password_hash(self.user_pass, password)

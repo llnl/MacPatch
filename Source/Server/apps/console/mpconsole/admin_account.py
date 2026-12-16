@@ -57,7 +57,7 @@ def createAdminAccount(username='mpadmin', password=None, force=False):
 
 		admin_user = AdmUsers()
 		admin_user.user_id = username
-		admin_user.user_pass = generate_password_hash(password)
+		admin_user.user_pass = generate_password_hash(password, method='pbkdf2:sha256')
 		db.session.add(admin_user)
 
 		admin_info = AdmUsersInfo()
