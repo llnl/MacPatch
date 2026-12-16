@@ -65,7 +65,11 @@
                                         </textFieldCell>
                                         <tableColumnResizingMask key="resizingMask" resizeWithTable="YES" userResizable="YES"/>
                                         <connections>
-                                            <binding destination="SKP-H9-ejG" name="value" keyPath="arrangedObjects.action" id="g55-6g-vFW"/>
+                                            <binding destination="SKP-H9-ejG" name="value" keyPath="arrangedObjects.action" id="g55-6g-vFW">
+                                                <dictionary key="options">
+                                                    <string key="NSValueTransformerName">ActionValueTransformer</string>
+                                                </dictionary>
+                                            </binding>
                                         </connections>
                                     </tableColumn>
                                     <tableColumn width="161" minWidth="10" maxWidth="3.4028234663852886e+38" id="Jkv-re-AEf">

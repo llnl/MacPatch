@@ -881,11 +881,8 @@ with MacPatch; if not, write to the Free Software Foundation, Inc.,
     UpdatesCellView *visibleCell = (UpdatesCellView *)[self.tableView viewAtColumn:0 row:row makeIfNecessary:NO];
     if (visibleCell == cell) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            visibleCell.patchProgressBar.hidden = NO;
-            visibleCell.patchProgressBar.indeterminate = NO;
-            visibleCell.patchProgressBar.minValue = 0.0;
-            visibleCell.patchProgressBar.maxValue = 100.0;
-            visibleCell.patchProgressBar.doubleValue = 0.0;
+            // The cell shows its MPOProgressBar, the old NSProgressIndicator stays hidden
+            visibleCell.patchProgressBar.hidden = YES;
             
             visibleCell.patchStatus.hidden = NO;
             visibleCell.patchStatus.stringValue = @"Starting…";
@@ -909,9 +906,7 @@ with MacPatch; if not, write to the Free Software Foundation, Inc.,
     UpdatesCellView *visibleCell = (UpdatesCellView *)[self.tableView viewAtColumn:0 row:row makeIfNecessary:NO];
     if (visibleCell == cell) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            visibleCell.patchProgressBar.hidden = NO;
-            visibleCell.patchProgressBar.indeterminate = NO;
-            visibleCell.patchProgressBar.doubleValue = progress;
+            visibleCell.patchProgressBar.hidden = YES;   // MPOProgressBar in the cell shows progress
             
             visibleCell.patchStatus.hidden = NO;
             visibleCell.patchStatus.stringValue = status ?: @"";

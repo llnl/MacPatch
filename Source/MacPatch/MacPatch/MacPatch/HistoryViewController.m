@@ -63,16 +63,39 @@ with MacPatch; if not, write to the Free Software Foundation, Inc.,
 {
 	NSString *result = @"Error";
 	switch ([value integerValue]) {
+		// Same values as DBHistoryType in History.h
 		case 0:
-			result = @"Software";
+			result = @"Patch";
 			break;
 		case 1:
-			result = @"Patch";
+			result = @"Software";
+			break;
+		case 2:
+			result = @"Profile";
 			break;
 		default:
 			break;
 	}
 	return result;
+}
+@end
+
+@interface ActionValueTransformer: NSValueTransformer
+
+@end
+
+@implementation ActionValueTransformer
+
++ (Class)transformedValueClass { return [NSString class]; }
++ (BOOL)allowsReverseTransformation { return NO; }
+- (id)transformedValue:(id)value
+{
+	// Same values as DBHistoryAction in History.h
+	switch ([value integerValue]) {
+		case 0:  return @"Install";
+		case 1:  return @"Uninstall";
+		default: return [NSString stringWithFormat:@"%@", value ?: @""];
+	}
 }
 @end
 
@@ -123,6 +146,15 @@ with MacPatch; if not, write to the Free Software Foundation, Inc.,
     [super viewDidLoad];
 
     historyArray = [[NSMutableArray alloc] init];
+
+    // Newest history first. Set on the array controller so the Date header shows the sort arrow too.
+    NSSortDescriptor *byDate = [NSSortDescriptor sortDescriptorWithKey:@"install_date" ascending:NO];
+    arrayController.sortDescriptors = @[byDate];
+    _tableView.sortDescriptors = @[byDate];
+    NSTableColumn *dateColumn = _tableView.tableColumns.firstObject;
+    if (dateColumn) {
+        dateColumn.sortDescriptorPrototype = [NSSortDescriptor sortDescriptorWithKey:@"install_date" ascending:NO];
+    }
 	//dbManager = [FMXDatabaseManager sharedManager];
 	//[dbManager registerDefaultDatabaseWithPath:MP_AGENT_DB migration:nil];
 	
@@ -186,11 +218,11 @@ with MacPatch; if not, write to the Free Software Foundation, Inc.,
 	
     if ([_reqType isEqualToString:@"Software"])
 	{
-		records = [records filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"(type == %@)", @(0)]];
+		records = [records filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"(type == %@)", @(1)]]; // software (DBHistoryType in History.h)
     }
     if ([_reqType isEqualToString:@"Patches"])
 	{
-        records = [records filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"(type == %@)", @(1)]];
+        records = [records filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"(type == %@)", @(0)]]; // patch
     }
     
     if (records && [records count] > 0) {
