@@ -31,6 +31,12 @@
 
 @class MPPatching;
 
+typedef NS_ENUM(NSInteger, MPQuitAppAnswer) {
+	MPQuitAppAnswerCancel    = 0,   // do not install the patch now
+	MPQuitAppAnswerQuit      = 1,   // ask the application to quit
+	MPQuitAppAnswerForceQuit = 2    // kill the application
+};
+
 
 @protocol MPPatchingDelegate <NSObject>
 
@@ -38,6 +44,19 @@
 
 - (void)patchProgress:(NSString *)progressStr;
 - (void)patchingProgress:(MPPatching *)mpPatching progress:(NSString *)progressStr;
+
+/**
+ A patch needs an application quit before it can install (pkg_quit_app) and that application is running.
+ A delegate that can talk to the logged in user (MacPatch.app, through the helper) answers with one of
+ MPQuitAppAnswerQuit, MPQuitAppAnswerForceQuit or MPQuitAppAnswerCancel. The reply may be called on any thread.
+ When the delegate does not implement this, the patching code quits the application itself without asking.
+ 
+ @param appName The application as named in pkg_quit_app_name
+ @param patchName The patch being installed
+ @param retry YES when an earlier quit did not work, the user is asked again and can force quit
+ */
+- (void)patching:(MPPatching *)mpPatching requestQuitOfApp:(NSString *)appName patch:(NSString *)patchName
+		   retry:(BOOL)retry reply:(void(^)(NSInteger answer))reply;
 
 @end
 

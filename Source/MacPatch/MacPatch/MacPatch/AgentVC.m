@@ -423,4 +423,18 @@ static WKWebView *MPWebViewReplacingPlaceholder(NSView *placeholder, BOOL suppre
 {
 	// NSLog(@"status: %@",status);
 }
+
+#pragma mark - MPHelperProgress protocol (unused callbacks)
+
+// Required by the MPHelperProgress protocol. The helper messages the exported
+// object directly, so a missing method raises an unrecognized selector exception.
+
+- (void)patchProgress:(NSString *)progressStr
+{
+}
+
+- (void)postPatchInstallStatus:(NSString *)patchID type:(MPPostDataType)type
+{
+}
+
 @end

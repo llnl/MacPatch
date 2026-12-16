@@ -346,7 +346,43 @@ with MacPatch; if not, write to the Free Software Foundation, Inc.,
 	commandBlock(nil);
 }
 
+#pragma mark - Quit an application before a patch installs
+
+NSInteger MPAskUserToQuitApplication(NSString *appName, NSString *patchName, BOOL retry)
+{
+	__block NSInteger answer = 0;     // Cancel
+	void (^ask)(void) = ^{
+		NSAlert *alert = [[NSAlert alloc] init];
+		alert.alertStyle = NSAlertStyleWarning;
+		if (retry) {
+			alert.messageText = [NSString stringWithFormat:@"%@ did not quit", appName];
+			alert.informativeText = [NSString stringWithFormat:@"%@ has to be quit before \"%@\" can be installed, but it is still open. It may be waiting for you to save a document. You can force it to quit, any unsaved changes will be lost.", appName, patchName];
+			[alert addButtonWithTitle:@"Cancel"];
+			[alert addButtonWithTitle:@"Force Quit"];
+		} else {
+			alert.messageText = [NSString stringWithFormat:@"%@ is open", appName];
+			alert.informativeText = [NSString stringWithFormat:@"\"%@\" can not be installed until %@ has been quit. Save your work, then quit %@ here or cancel this update.", patchName, appName, appName];
+			[alert addButtonWithTitle:@"Cancel"];
+			[alert addButtonWithTitle:[NSString stringWithFormat:@"Quit %@", appName]];
+		}
+		// Cancel is the first button, so it is the default one (Return). Quitting is never a keystroke by accident.
+		[NSApp activateIgnoringOtherApps:YES];
+		NSModalResponse r = [alert runModal];
+		if (r == NSAlertSecondButtonReturn) answer = retry ? 2 : 1;
+	};
+	if ([NSThread isMainThread]) ask(); else dispatch_sync(dispatch_get_main_queue(), ask);
+	return answer;
+}
+
 #pragma mark - MPHelperProgress protocol
+
+- (void)requestQuitOfApplication:(NSString *)appName forPatch:(NSString *)patchName retry:(BOOL)retry withReply:(void(^)(NSInteger answer))reply
+{
+	// The helper is waiting on this, never leave without answering
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		reply(MPAskUserToQuitApplication(appName, patchName, retry));
+	});
+}
 
 - (void)patchProgress:(NSString *)progressStr
 {
@@ -380,6 +416,15 @@ with MacPatch; if not, write to the Free Software Foundation, Inc.,
 	} else {
 		[[NSNotificationCenter defaultCenter] postNotificationName:cellStopNote object:nil userInfo:@{@"patch_id": patchID ?: @""}];
 	}
+}
+
+#pragma mark - MPHelperProgress protocol (unused callbacks)
+
+// Required by the MPHelperProgress protocol. The helper messages the exported
+// object directly, so a missing method raises an unrecognized selector exception.
+
+- (void)postPatchInstallStatus:(NSString *)patchID type:(MPPostDataType)type
+{
 }
 
 @end

@@ -655,4 +655,23 @@ with MacPatch; if not, write to the Free Software Foundation, Inc.,
 	 }];
 }
 
+#pragma mark - MPHelperProgress protocol
+
+// The helper messages whichever connection made the call. This cell's connection is
+// only used for one-off calls, install progress is reported by UpdateInstallOperation,
+// so these are intentionally no-ops. They must exist or the helper's callback
+// raises an unrecognized selector exception in the app.
+
+- (void)patchProgress:(NSString *)progressStr
+{
+}
+
+- (void)postStatus:(NSString *)status type:(MPPostDataType)type
+{
+}
+
+- (void)postPatchInstallStatus:(NSString *)patchID type:(MPPostDataType)type
+{
+}
+
 @end

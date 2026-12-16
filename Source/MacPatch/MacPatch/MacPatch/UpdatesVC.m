@@ -26,6 +26,7 @@ with MacPatch; if not, write to the Free Software Foundation, Inc.,
 #import "Logger.h"
 #import "UpdatesVC.h"
 #import "UpdatesCellView.h"
+#import "UpdateInstallOperation.h"
 #import "AppDelegate.h"
 #import "GlobalQueueManager.h"
 #import "MPFileMonitor.h"
@@ -215,15 +216,12 @@ with MacPatch; if not, write to the Free Software Foundation, Inc.,
 				
 				dispatch_async(dispatch_get_main_queue(), ^{
 					[self.tableView reloadData];
-					if (self->_content.count > 1)
+					if (self->_content.count > 1 && !self->_isPatchingPaused)
 					{
 						[self.updateAllButton setHidden:NO];
 						[self.updateAllButton setEnabled:YES];
-						if (self->_isPatchingPaused) {
-							[self.updateAllButton setEnabled:NO];
-							[self.pausedPatchingText setFrame:NSMakeRect(540, 570, 354, 17)]; // Move it over
-						}
 					} else {
+						[self.updateAllButton setHidden:YES];
 						[self.pausedPatchingText setFrame:NSMakeRect(628, 570, 354, 17)]; // Move it over
 					}
 				});
@@ -658,6 +656,18 @@ with MacPatch; if not, write to the Free Software Foundation, Inc.,
 
 #pragma mark - MPHelperProgress protocol
 
+- (void)requestQuitOfApplication:(NSString *)appName forPatch:(NSString *)patchName retry:(BOOL)retry withReply:(void(^)(NSInteger answer))reply
+{
+	// The helper is waiting on this, never leave without answering
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		reply(MPAskUserToQuitApplication(appName, patchName, retry));
+	});
+}
+
+- (void)patchProgress:(NSString *)progressStr
+{
+}
+
 - (void)postStatus:(NSString *)status type:(MPPostDataType)type
 {
     //LogInfo(@"postStatus[%d]: %@",type,status);
@@ -815,13 +825,13 @@ with MacPatch; if not, write to the Free Software Foundation, Inc.,
 				[self.pausedPatchingText setStringValue:@"NOTICE: Patching is paused. Change in preferences."];
 				[self.pausedPatchingText setHidden:NO];
 				
-				if (![self.updateAllButton isHidden]) {
-					[self.updateAllButton setEnabled:NO];
-					[self.pausedPatchingText setFrame:NSMakeRect(540, 570, 354, 17)]; // Move it over
-				}
+				[self.updateAllButton setHidden:YES];
+				[self.pausedPatchingText setFrame:NSMakeRect(628, 570, 354, 17)];
 			} else {
 				[self.pausedPatchingText setHidden:YES];
-				if (![self.updateAllButton isHidden]) {
+				// Show Update All again if a scan left more than one patch
+				if (self->_content.count > 1) {
+					[self.updateAllButton setHidden:NO];
 					[self.updateAllButton setEnabled:YES];
 				}
 			}

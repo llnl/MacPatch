@@ -32,6 +32,9 @@
 #import "MPAsus.h"
 #import "MPASUSCatalogs.h"
 #import "MPPatchScan.h"
+#include <signal.h>
+#include <errno.h>
+#include <libproc.h>
 
 
 typedef enum {
@@ -56,6 +59,14 @@ typedef enum {
 - (NSString *)downloadUpdate:(NSString *)url error:(NSError **)err;
 
 - (BOOL)patchingForHostIsPaused;
+
+// Patches that need an application quit before they install (pkg_quit_app)
+- (BOOL)patchWantsAppQuit:(NSDictionary *)patchData;
+- (NSArray<NSRunningApplication *> *)runningAppsNamed:(NSString *)appName;
+- (BOOL)waitForAppsToExit:(NSArray<NSRunningApplication *> *)apps timeout:(NSTimeInterval)seconds;
+- (NSArray<NSNumber *> *)pidsOfAppNamed:(NSString *)appName;
+- (BOOL)waitForPidsToExit:(NSArray<NSNumber *> *)pids timeout:(NSTimeInterval)seconds;
+- (BOOL)quitAppForPatch:(NSDictionary *)patchData patchName:(NSString *)patchName;
 
 @end
 
@@ -718,6 +729,25 @@ typedef enum {
 			NSArray *patchPatchesArray = [NSArray arrayWithArray:_patch[@"patches"]];
 			LogInfo(@"Current patch has total patches associated with it %ld", patchPatchesArray.count);
 			LogDebug(@"patchPatchesArray: %@", patchPatchesArray);
+
+			// An application the patch changes may have to be quit first (pkg_quit_app, pkg_quit_app_name).
+			// Done once, before anything is downloaded or installed. A patch that cannot go ahead now is not a
+			// failure, it stays approved and is tried at the next run.
+			BOOL quitOK = YES;
+			for (id sub in patchPatchesArray)
+			{
+				if (![sub isKindOfClass:[NSDictionary class]]) continue;
+				if (![self quitAppForPatch:sub patchName:_patch[@"patch"]]) { quitOK = NO; break; }
+			}
+			if (quitOK && [self patchWantsAppQuit:_patch]) {
+				quitOK = [self quitAppForPatch:_patch patchName:_patch[@"patch"]];
+			}
+			if (!quitOK)
+			{
+				[self iLoadStatus:@"Skipped: %@ (application is open)", _patch[@"patch"]];
+				[self postStatusToDelegate:@"%@ was not installed, the application it updates is open.", _patch[@"patch"]];
+				continue;
+			}
 			
 			MPFileUtils *fu;
 			NSString *dlPatchLoc; //Download location Path
@@ -1545,6 +1575,222 @@ typedef enum {
 	if ([self.delegate respondsToSelector:@selector(patchProgress:)]) {
 		[self.delegate patchProgress:string];
 	}
+}
+
+#pragma mark - Quit application before a patch installs (pkg_quit_app)
+
+static const NSTimeInterval kQuitAppWait = 15.0;       // seconds to wait for an application to exit after asking it to
+static const NSTimeInterval kQuitAppAnswerWait = 600.0; // seconds to wait for the user to answer the prompt
+
+/// pkg_quit_app arrives as 1/0, true/false or yes/no depending on where the data came from
+- (BOOL)patchWantsAppQuit:(NSDictionary *)patchData
+{
+	id value = patchData[@"pkg_quit_app"];
+	if (value == nil || [value isKindOfClass:[NSNull class]]) value = patchData[@"quitApp"];
+	if ([value isKindOfClass:[NSNumber class]]) return [(NSNumber *)value boolValue];
+	if ([value isKindOfClass:[NSString class]]) {
+		NSString *v = [(NSString *)value lowercaseString];
+		return [v isEqualToString:@"1"] || [v isEqualToString:@"true"] || [v isEqualToString:@"yes"];
+	}
+	return NO;
+}
+
+/// NSRunningApplication.terminated only changes while a run loop is turning, and this runs on a helper or
+/// daemon thread that has none, so the process itself is checked. kill(pid, 0) sends nothing, it only tests
+/// that the process still exists.
+static BOOL AppIsStillRunning(NSRunningApplication *app)
+{
+	pid_t pid = app.processIdentifier;
+	if (pid <= 0) return NO;
+	if (kill(pid, 0) == 0) return YES;
+	return errno == EPERM;      // exists, we just may not signal it
+}
+
+/// Process IDs of applications whose bundle is named like appName (Safari, Safari.app). Read from the process
+/// table, so it also works from a root daemon that has no window server connection and cannot see the user's
+/// applications through NSWorkspace. Matches the app folder of the executable, never a partial name.
+static NSArray<NSNumber *> *PidsOfAppNamed(NSString *appName)
+{
+	NSString *name = [appName stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+	if (name.length == 0) return @[];
+	NSString *bare = [name.lowercaseString hasSuffix:@".app"] ? [name substringToIndex:name.length - 4] : name;
+
+	int count = proc_listallpids(NULL, 0);
+	if (count <= 0) return @[];
+	size_t slots = (size_t)count + 64;
+	pid_t *pids = calloc(slots, sizeof(pid_t));
+	if (pids == NULL) return @[];
+	count = proc_listallpids(pids, (int)(slots * sizeof(pid_t)));
+
+	NSMutableArray<NSNumber *> *found = [NSMutableArray array];
+	char path[PROC_PIDPATHINFO_MAXSIZE];
+	for (int i = 0; i < count; i++)
+	{
+		if (proc_pidpath(pids[i], path, sizeof(path)) <= 0) continue;
+		NSString *exe = [NSString stringWithUTF8String:path];
+		NSRange marker = [exe rangeOfString:@".app/Contents/MacOS/"];
+		if (marker.location == NSNotFound) continue;
+		NSString *appFolder = [[exe substringToIndex:marker.location] lastPathComponent];
+		if ([appFolder caseInsensitiveCompare:bare] == NSOrderedSame) [found addObject:@(pids[i])];
+	}
+	free(pids);
+	return found;
+}
+
+static BOOL PidIsRunning(pid_t pid)
+{
+	if (pid <= 0) return NO;
+	if (kill(pid, 0) == 0) return YES;
+	return errno == EPERM;
+}
+
+/// Running applications that match pkg_quit_app_name: a bundle ID, else the display name, else the .app file name
+- (NSArray<NSRunningApplication *> *)runningAppsNamed:(NSString *)appName
+{
+	NSString *name = [appName stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+	if (name.length == 0 || [name isEqualToString:@"NA"]) return @[];
+	NSString *bare = [name.lowercaseString hasSuffix:@".app"] ? [name substringToIndex:name.length - 4] : name;
+
+	NSMutableArray *found = [NSMutableArray array];
+	for (NSRunningApplication *app in [[NSWorkspace sharedWorkspace] runningApplications])
+	{
+		if (!AppIsStillRunning(app)) continue;
+		if (app.activationPolicy == NSApplicationActivationPolicyProhibited && app.bundleIdentifier == nil) continue;
+
+		BOOL match = NO;
+		if (app.bundleIdentifier && [app.bundleIdentifier caseInsensitiveCompare:name] == NSOrderedSame) match = YES;
+		if (!match && app.localizedName && [app.localizedName caseInsensitiveCompare:bare] == NSOrderedSame) match = YES;
+		if (!match && app.bundleURL) {
+			NSString *file = [[app.bundleURL lastPathComponent] stringByDeletingPathExtension];
+			if ([file caseInsensitiveCompare:bare] == NSOrderedSame) match = YES;
+		}
+		if (match) [found addObject:app];
+	}
+	return found;
+}
+
+- (BOOL)waitForAppsToExit:(NSArray<NSRunningApplication *> *)apps timeout:(NSTimeInterval)seconds
+{
+	NSDate *end = [NSDate dateWithTimeIntervalSinceNow:seconds];
+	while (YES)
+	{
+		BOOL allGone = YES;
+		for (NSRunningApplication *app in apps) {
+			if (AppIsStillRunning(app)) { allGone = NO; break; }
+		}
+		if (allGone) return YES;
+		if ([end timeIntervalSinceNow] <= 0) return NO;
+		[NSThread sleepForTimeInterval:0.25];
+	}
+}
+
+/// Every process ID of the application: what NSWorkspace sees plus what the process table has
+- (NSArray<NSNumber *> *)pidsOfAppNamed:(NSString *)appName
+{
+	NSMutableOrderedSet<NSNumber *> *pids = [NSMutableOrderedSet orderedSet];
+	for (NSRunningApplication *app in [self runningAppsNamed:appName]) [pids addObject:@(app.processIdentifier)];
+	[pids addObjectsFromArray:PidsOfAppNamed(appName)];
+	NSMutableArray<NSNumber *> *alive = [NSMutableArray array];
+	for (NSNumber *pid in pids) if (PidIsRunning(pid.intValue)) [alive addObject:pid];
+	return alive;
+}
+
+- (BOOL)waitForPidsToExit:(NSArray<NSNumber *> *)pids timeout:(NSTimeInterval)seconds
+{
+	NSDate *end = [NSDate dateWithTimeIntervalSinceNow:seconds];
+	while (YES)
+	{
+		BOOL allGone = YES;
+		for (NSNumber *pid in pids) if (PidIsRunning(pid.intValue)) { allGone = NO; break; }
+		if (allGone) return YES;
+		if ([end timeIntervalSinceNow] <= 0) return NO;
+		[NSThread sleepForTimeInterval:0.25];
+	}
+}
+
+/**
+ Makes sure the application named by pkg_quit_app_name is not running before the patch installs.
+ 
+ If the delegate can ask the user (MacPatch.app) it decides. Without one (MPAgent) the application is quit
+ without asking, there is no one to ask. An application that will not quit is never killed without that choice:
+ the agent skips the patch and tries again at the next run.
+ 
+ @return YES when the patch can install now, NO when it has to wait (cancelled, or the application would not quit)
+ */
+- (BOOL)quitAppForPatch:(NSDictionary *)patchData patchName:(NSString *)patchName
+{
+	if (![self patchWantsAppQuit:patchData]) return YES;
+
+	NSString *appName = patchData[@"pkg_quit_app_name"];
+	if (![appName isKindOfClass:[NSString class]] || appName.length == 0) appName = patchData[@"quitAppName"];
+	if (![appName isKindOfClass:[NSString class]] || appName.length == 0 || [appName isEqualToString:@"NA"]) {
+		LogWarning(@"[%@] pkg_quit_app is set but pkg_quit_app_name is empty, nothing to quit.", patchName);
+		return YES;
+	}
+
+	BOOL canAsk = [self.delegate respondsToSelector:@selector(patching:requestQuitOfApp:patch:retry:reply:)];
+	BOOL retry = NO;
+
+	for (int attempt = 0; attempt < 3; attempt++)
+	{
+		NSArray<NSNumber *> *pids = [self pidsOfAppNamed:appName];
+		if (pids.count == 0) {
+			if (attempt > 0) LogInfo(@"[%@] %@ has quit.", patchName, appName);
+			return YES;
+		}
+		LogInfo(@"[%@] %@ is running and has to be quit before this patch can install.", patchName, appName);
+
+		MPQuitAppAnswer answer = MPQuitAppAnswerQuit;
+		if (canAsk)
+		{
+			__block NSInteger userAnswer = MPQuitAppAnswerCancel;
+			dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+			[self.delegate patching:self requestQuitOfApp:appName patch:patchName retry:retry reply:^(NSInteger a) {
+				userAnswer = a;
+				dispatch_semaphore_signal(sem);
+			}];
+			if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kQuitAppAnswerWait * NSEC_PER_SEC))) != 0) {
+				LogWarning(@"[%@] No answer to the quit %@ prompt, patch will be tried again later.", patchName, appName);
+				return NO;
+			}
+			answer = (MPQuitAppAnswer)userAnswer;
+			if (answer == MPQuitAppAnswerCancel) {
+				LogInfo(@"[%@] User cancelled the patch, %@ was left running.", patchName, appName);
+				return NO;
+			}
+		}
+
+		// SIGTERM is a normal quit for an application (it can still ask to save), SIGKILL only when the user chose it
+		int sig = (answer == MPQuitAppAnswerForceQuit) ? SIGKILL : SIGTERM;
+		if (answer == MPQuitAppAnswerForceQuit) LogWarning(@"[%@] Force quitting %@.", patchName, appName);
+		else LogInfo(@"[%@] Asking %@ to quit.", patchName, appName);
+
+		NSMutableSet<NSNumber *> *signalled = [NSMutableSet set];
+		for (NSRunningApplication *app in [self runningAppsNamed:appName]) {
+			// AppKit's own quit: applicationShouldTerminate runs, so "save changes?" works
+			if (sig == SIGKILL) [app forceTerminate]; else [app terminate];
+			[signalled addObject:@(app.processIdentifier)];
+		}
+		for (NSNumber *pid in pids) {
+			if (![signalled containsObject:pid]) kill(pid.intValue, sig);   // not visible to NSWorkspace (root daemon)
+		}
+
+		if ([self waitForPidsToExit:pids timeout:kQuitAppWait]) {
+			LogInfo(@"[%@] %@ has quit.", patchName, appName);
+			return YES;
+		}
+
+		// It would not quit (an unsaved document prompt, or it hung)
+		if (!canAsk) {
+			LogWarning(@"[%@] %@ did not quit, the patch is skipped and will be tried again at the next run.", patchName, appName);
+			return NO;
+		}
+		LogWarning(@"[%@] %@ did not quit.", patchName, appName);
+		retry = YES;
+	}
+
+	LogWarning(@"[%@] %@ is still running, the patch will be tried again later.", patchName, appName);
+	return NO;
 }
 
 @end

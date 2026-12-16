@@ -264,4 +264,22 @@ with MacPatch; if not, write to the Free Software Foundation, Inc.,
 	
 	commandBlock(nil);
 }
+
+#pragma mark - MPHelperProgress protocol (unused callbacks)
+
+// Required by the MPHelperProgress protocol. The helper messages the exported
+// object directly, so a missing method raises an unrecognized selector exception.
+
+- (void)patchProgress:(NSString *)progressStr
+{
+}
+
+- (void)postStatus:(NSString *)status type:(MPPostDataType)type
+{
+}
+
+- (void)postPatchInstallStatus:(NSString *)patchID type:(MPPostDataType)type
+{
+}
+
 @end

@@ -40,3 +40,14 @@ with MacPatch; if not, write to the Free Software Foundation, Inc.,
 //@property (nonatomic, assign, readonly) int showRebootWindow;
 
 @end
+
+/**
+ Asks the user to quit the application a patch is about to change. Shown by MacPatch.app when the helper reports
+ that the application named in pkg_quit_app_name is running. Safe to call from any thread, the alert runs on the
+ main thread and this returns after the user has answered.
+ 
+ @param retry YES when an earlier quit did not work (unsaved document, hung application), offers Force Quit
+ @return 0 = Cancel the patch, 1 = Quit the application, 2 = Force Quit the application
+ */
+NSInteger MPAskUserToQuitApplication(NSString *appName, NSString *patchName, BOOL retry);
+

@@ -312,6 +312,7 @@ NSString *const MPXPCErrorDomain = @"gov.llnl.mp.helper";
 
 - (void)installPatch:(NSDictionary *)patch withReply:(nullable void(^)(NSError * _Nullable error, NSInteger resultCode))reply
 {
+	[self rememberInstallConnection];
 	NSInteger result = 0;
 	LogInfo(@"Install Patch: %@",patch[@"patch"]);
 	LogDebug(@"Patch: %@",patch);
@@ -338,6 +339,7 @@ NSString *const MPXPCErrorDomain = @"gov.llnl.mp.helper";
 
 - (void)installPatch:(NSDictionary *)patch userInstallRebootPatch:(int)installRebootPatch withReply:(nullable void(^)(NSError * _Nullable error, NSInteger resultCode))reply
 {
+	[self rememberInstallConnection];
 	NSInteger result = 0;
 	LogInfo(@"Install Patch: %@",patch[@"patch"]);
 	LogDebug(@"Patch: %@",patch);
@@ -375,6 +377,7 @@ NSString *const MPXPCErrorDomain = @"gov.llnl.mp.helper";
 
 - (void)installPatches:(NSArray *)patches withReply:(nullable void(^)(NSError * _Nullable error, NSInteger resultCode))reply
 {
+	[self rememberInstallConnection];
 	int patchCount = 0;
 	double patchProgress = 0.0;
 	NSInteger result = 0;
@@ -447,6 +450,7 @@ NSString *const MPXPCErrorDomain = @"gov.llnl.mp.helper";
 
 - (void)installPatches:(NSArray *)patches userInstallRebootPatch:(int)installRebootPatch withReply:(nullable void(^)(NSError * _Nullable error, NSInteger resultCode))reply
 {
+	[self rememberInstallConnection];
 	int patchCount = 0;
 	double patchProgress = 0.0;
 	NSInteger result = 0;
@@ -724,6 +728,56 @@ NSString *const MPXPCErrorDomain = @"gov.llnl.mp.helper";
 - (void)patchingProgress:(MPPatching *)mpPatching progress:(NSString *)progressStr
 {
 	[self postStatus:progressStr];
+}
+
+// A patch needs an application quit before it can install. The helper is root and has no UI, the question
+// goes to the MacPatch.app connection that started this install, which asks the user and answers.
+// Nobody to ask, or no answer, is a Cancel: the patch stays approved and is tried again.
+static NSString * const kQuitConnectionKey = @"gov.llnl.mp.helper.installConnection";
+
+- (void)patching:(MPPatching *)mpPatching requestQuitOfApp:(NSString *)appName patch:(NSString *)patchName
+		   retry:(BOOL)retry reply:(void(^)(NSInteger answer))reply
+{
+	// The connection of the call this install runs in (set by rememberInstallConnection)
+	NSXPCConnection *conn = [NSThread currentThread].threadDictionary[kQuitConnectionKey];
+	if (conn == nil) {
+		LogWarning(@"No MacPatch.app connection to ask about quitting %@, %@ is not installed now.", appName, patchName);
+		reply(MPQuitAppAnswerCancel);
+		return;
+	}
+
+	// reply must run once, whichever of the answer, an XPC error or the connection going away comes first
+	__block BOOL answered = NO;
+	NSObject *lock = [NSObject new];
+	void (^answerOnce)(NSInteger) = ^(NSInteger answer) {
+		@synchronized (lock) {
+			if (answered) return;
+			answered = YES;
+		}
+		reply(answer);
+	};
+
+	id<MPHelperProgress> proxy = [conn remoteObjectProxyWithErrorHandler:^(NSError *error) {
+		LogError(@"Asking to quit %@ failed: %@", appName, error.localizedDescription);
+		answerOnce(MPQuitAppAnswerCancel);
+	}];
+	@try {
+		[proxy requestQuitOfApplication:appName forPatch:patchName retry:retry withReply:^(NSInteger answer) {
+			answerOnce(answer);
+		}];
+	} @catch (NSException *e) {
+		LogError(@"Asking to quit %@ raised: %@", appName, e);
+		answerOnce(MPQuitAppAnswerCancel);
+	}
+}
+
+// Remember which MacPatch.app connection the running install call came from. Called first thing in each
+// install method, on the thread the install runs on.
+- (void)rememberInstallConnection
+{
+	NSXPCConnection *conn = [NSXPCConnection currentConnection];
+	if (conn) [NSThread currentThread].threadDictionary[kQuitConnectionKey] = conn;
+	else [[NSThread currentThread].threadDictionary removeObjectForKey:kQuitConnectionKey];
 }
 
 

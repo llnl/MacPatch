@@ -216,6 +216,17 @@ enum {
 - (void)postStatus:(nullable NSString *)status type:(MPPostDataType)type;
 - (void)postPatchInstallStatus:(nullable NSString *)patchID type:(MPPostDataType)type;
 
+// A patch can only install after an application has been quit (pkg_quit_app, pkg_quit_app_name) and that
+// application is running. The app asks the user and answers with 0 = Cancel, 1 = Quit, 2 = Force Quit.
+// retry is YES when an earlier quit did not work. The helper waits for the reply.
+// Marked @optional only so the other classes that export this protocol still compile. It does NOT make a
+// missing implementation safe: NSXPCConnection raises an unrecognized selector exception in the app that
+// exports the object, and the app terminates. The helper asks the connection the install call came from, so
+// every class that calls installPatch / installPatches must implement it (UpdateInstallOperation, UpdatesVC).
+@optional
+- (void)requestQuitOfApplication:(nonnull NSString *)appName forPatch:(nonnull NSString *)patchName retry:(BOOL)retry
+					   withReply:(nonnull void(^)(NSInteger answer))reply;
+
 @end
 
 
