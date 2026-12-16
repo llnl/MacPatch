@@ -679,6 +679,7 @@ typedef enum {
 	int patchesToInstall = (int)approvedPatches.count;
 	int patchesInstalled = 0;
 	int patchInstallErrors = 0;
+	int patchesSkipped = 0;   // not installed now (application open, user cancelled), not a failure
 	NSMutableArray *failedPatches = [NSMutableArray new];
 	
 	int	patchesNeedingReboot = 0; // # of patches that need to be installed
@@ -746,6 +747,7 @@ typedef enum {
 			{
 				[self iLoadStatus:@"Skipped: %@ (application is open)", _patch[@"patch"]];
 				[self postStatusToDelegate:@"%@ was not installed, the application it updates is open.", _patch[@"patch"]];
+				patchesSkipped++;
 				continue;
 			}
 			
@@ -1206,6 +1208,7 @@ typedef enum {
 							 @"totalPatchesToInstall": [NSNumber numberWithInt:patchesToInstall],
 							 @"totalPatchesInstalled": [NSNumber numberWithInt:patchesInstalled],
 							 @"patchInstallErrors": [NSNumber numberWithInt:patchInstallErrors],
+							 @"patchesSkipped": [NSNumber numberWithInt:patchesSkipped],
 							 @"failedPatches": [failedPatches copy],
 							 @"patchesRequireHalt": [NSNumber numberWithInt:patchesRequireHalt],
 							 };

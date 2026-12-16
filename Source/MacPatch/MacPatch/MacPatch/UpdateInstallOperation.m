@@ -262,6 +262,12 @@ with MacPatch; if not, write to the Free Software Foundation, Inc.,
 							}
 						}
 					}
+				} else if (resultCode == 2000) {
+					// Not installed and not a failure: the user cancelled or the application stayed open
+					LogInfo(@"Patch %@ was not installed (skipped).", self->patch[@"patch"]);
+					[self willChangeValueForKey:@"userInfo"];
+					self->userInfo = @{@"skipped":@YES, @"status":@"Not installed"};
+					[self didChangeValueForKey:@"userInfo"];
 				} else {
 					if (!error) {
 						// No error obj, need to create one

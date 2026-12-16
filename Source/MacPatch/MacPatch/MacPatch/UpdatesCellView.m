@@ -521,7 +521,9 @@ with MacPatch; if not, write to the Free Software Foundation, Inc.,
 			 NSString *notificationPatchID = userInfo[@"patch_id"];
 			 NSString *currentPatchID = [weakSelf currentPatchIdentifier];
 			 if (!notificationPatchID || [currentPatchID isEqualToString:notificationPatchID]) {
-				 if (userInfo[@"error"]) {
+				 if ([userInfo[@"skipped"] boolValue]) {
+					 [weakSelf stopCellInstallSkipped:userInfo[@"status"]];
+				 } else if (userInfo[@"error"]) {
 					 weakSelf.patchStatus.stringValue = userInfo[@"status"] ?: @"Error";
 					 [weakSelf stopCellInstallWithError:YES];
 				 } else {
@@ -562,6 +564,28 @@ with MacPatch; if not, write to the Free Software Foundation, Inc.,
 		[self.updateButton setTitle:@"Installing"];
 		[self.updateButton setEnabled:NO];
 	});
+}
+
+// The install did not happen and did not fail (user cancelled, application stayed open): the patch is
+// still needed, so the button goes back to Install, with no error icon and no change to the patch count.
+- (void)stopCellInstallSkipped:(NSString *)note
+{
+	dispatch_async(dispatch_get_main_queue(), ^{
+		self->_patchStatus.stringValue = note ?: @"Not installed";
+		[self->_patchProgressBar setIndeterminate:YES];
+		[self->_patchProgressBar setHidden:YES];
+		[self.progressBarNew stopAnimation];
+		[self.progressBarNew setHidden:YES];
+		self->_patchCompletionIcon.hidden = YES;
+		[self.updateButton setTitle:@"Install"];
+		[self.updateButton setNextState];
+		[self.updateButton setEnabled:YES];
+
+		if ([self.delegate respondsToSelector:@selector(updatesCellViewDidFinish:success:errorMessage:rowData:)]) {
+			[self.delegate updatesCellViewDidFinish:self success:NO errorMessage:(note ?: @"Not installed") rowData:self.rowData];
+		}
+	});
+	[self removeNotificationObserver];
 }
 
 - (void)stopCellInstallWithError:(BOOL)hadError

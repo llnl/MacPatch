@@ -312,7 +312,7 @@ NSString *const MPXPCErrorDomain = @"gov.llnl.mp.helper";
 
 - (void)installPatch:(NSDictionary *)patch withReply:(nullable void(^)(NSError * _Nullable error, NSInteger resultCode))reply
 {
-	[self rememberInstallConnection];
+	[self onInstallQueue:^{
 	NSInteger result = 0;
 	LogInfo(@"Install Patch: %@",patch[@"patch"]);
 	LogDebug(@"Patch: %@",patch);
@@ -332,14 +332,17 @@ NSString *const MPXPCErrorDomain = @"gov.llnl.mp.helper";
 		result = 9999;
 	}
 	
+	// Skipped (application open, user cancelled) is not an install: 2000 tells the app it did not happen
+	if (result == 0 && [patchResult[@"patchesSkipped"] integerValue] > 0) result = 2000;
 	LogDebug(@"result = %ld",(long)result);
 	[self postPatchStatus:@"%@ install complete", patch[@"patch"]];
 	reply(nil,result);
+	}];
 }
 
 - (void)installPatch:(NSDictionary *)patch userInstallRebootPatch:(int)installRebootPatch withReply:(nullable void(^)(NSError * _Nullable error, NSInteger resultCode))reply
 {
-	[self rememberInstallConnection];
+	[self onInstallQueue:^{
 	NSInteger result = 0;
 	LogInfo(@"Install Patch: %@",patch[@"patch"]);
 	LogDebug(@"Patch: %@",patch);
@@ -370,14 +373,17 @@ NSString *const MPXPCErrorDomain = @"gov.llnl.mp.helper";
 		result = 9999;
 	}
 	
+	// Skipped (application open, user cancelled) is not an install: 2000 tells the app it did not happen
+	if (result == 0 && [patchResult[@"patchesSkipped"] integerValue] > 0) result = 2000;
 	LogDebug(@"result = %ld",(long)result);
 	[self postPatchStatus:@"%@ install complete", patch[@"patch"]];
 	reply(nil,result);
+	}];
 }
 
 - (void)installPatches:(NSArray *)patches withReply:(nullable void(^)(NSError * _Nullable error, NSInteger resultCode))reply
 {
-	[self rememberInstallConnection];
+	[self onInstallQueue:^{
 	int patchCount = 0;
 	double patchProgress = 0.0;
 	NSInteger result = 0;
@@ -446,11 +452,12 @@ NSString *const MPXPCErrorDomain = @"gov.llnl.mp.helper";
 	LogDebug(@"result = %ld",(long)result);
 	[self postPatchStatus:@"%d install(s) completed.", patchCount];
 	reply(nil,result);
+	}];
 }
 
 - (void)installPatches:(NSArray *)patches userInstallRebootPatch:(int)installRebootPatch withReply:(nullable void(^)(NSError * _Nullable error, NSInteger resultCode))reply
 {
-	[self rememberInstallConnection];
+	[self onInstallQueue:^{
 	int patchCount = 0;
 	double patchProgress = 0.0;
 	NSInteger result = 0;
@@ -498,6 +505,7 @@ NSString *const MPXPCErrorDomain = @"gov.llnl.mp.helper";
 	LogDebug(@"result = %ld",(long)result);
 	[self postPatchStatus:@"%d install(s) completed.", patchCount];
 	reply(nil,result);
+	}];
 }
 
 
@@ -738,7 +746,7 @@ static NSString * const kQuitConnectionKey = @"gov.llnl.mp.helper.installConnect
 - (void)patching:(MPPatching *)mpPatching requestQuitOfApp:(NSString *)appName patch:(NSString *)patchName
 		   retry:(BOOL)retry reply:(void(^)(NSInteger answer))reply
 {
-	// The connection of the call this install runs in (set by rememberInstallConnection)
+	// The connection of the call this install runs in (set by onInstallQueue:)
 	NSXPCConnection *conn = [NSThread currentThread].threadDictionary[kQuitConnectionKey];
 	if (conn == nil) {
 		LogWarning(@"No MacPatch.app connection to ask about quitting %@, %@ is not installed now.", appName, patchName);
@@ -771,13 +779,22 @@ static NSString * const kQuitConnectionKey = @"gov.llnl.mp.helper.installConnect
 	}
 }
 
-// Remember which MacPatch.app connection the running install call came from. Called first thing in each
-// install method, on the thread the install runs on.
-- (void)rememberInstallConnection
+// Run an install off the XPC connection's queue. The install can block waiting for the user to answer the
+// "quit the application" question, and that answer comes back on the connection's queue, so blocking that
+// queue here would deadlock. The calling connection is remembered for the question. Installs stay serial.
+- (void)onInstallQueue:(void(^)(void))work
 {
-	NSXPCConnection *conn = [NSXPCConnection currentConnection];
-	if (conn) [NSThread currentThread].threadDictionary[kQuitConnectionKey] = conn;
-	else [[NSThread currentThread].threadDictionary removeObjectForKey:kQuitConnectionKey];
+	static dispatch_queue_t installQueue;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{ installQueue = dispatch_queue_create("gov.llnl.mp.helper.install", DISPATCH_QUEUE_SERIAL); });
+
+	NSXPCConnection *conn = [NSXPCConnection currentConnection];   // only valid inside the XPC handler
+	dispatch_async(installQueue, ^{
+		NSMutableDictionary *td = [NSThread currentThread].threadDictionary;
+		if (conn) td[kQuitConnectionKey] = conn; else [td removeObjectForKey:kQuitConnectionKey];
+		@try { work(); }
+		@finally { [td removeObjectForKey:kQuitConnectionKey]; }
+	});
 }
 
 
