@@ -182,7 +182,9 @@ def authUser(username_or_token, password):
 			return res
 
 		# Last Check LDAP Accounts
-		if current_app.config['LDAP_SRVC_ENABLED']:
+		# The API config has no LDAP_SRVC_* settings, a missing flag means LDAP is off (a bare [] raised KeyError
+		# here, so a wrong password came back as a 500 instead of a 401)
+		if current_app.config.get('LDAP_SRVC_ENABLED', False):
 			# Init LDAP class
 			mpLDAP = MPldap(current_app)
 			# Seach the directory for user logging in

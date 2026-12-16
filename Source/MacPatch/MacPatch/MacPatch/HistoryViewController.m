@@ -80,25 +80,6 @@ with MacPatch; if not, write to the Free Software Foundation, Inc.,
 }
 @end
 
-@interface ActionValueTransformer: NSValueTransformer
-
-@end
-
-@implementation ActionValueTransformer
-
-+ (Class)transformedValueClass { return [NSString class]; }
-+ (BOOL)allowsReverseTransformation { return NO; }
-- (id)transformedValue:(id)value
-{
-	// Same values as DBHistoryAction in History.h
-	switch ([value integerValue]) {
-		case 0:  return @"Install";
-		case 1:  return @"Uninstall";
-		default: return [NSString stringWithFormat:@"%@", value ?: @""];
-	}
-}
-@end
-
 
 @interface HistoryViewController ()
 {
@@ -147,14 +128,6 @@ with MacPatch; if not, write to the Free Software Foundation, Inc.,
 
     historyArray = [[NSMutableArray alloc] init];
 
-    // Newest history first. Set on the array controller so the Date header shows the sort arrow too.
-    NSSortDescriptor *byDate = [NSSortDescriptor sortDescriptorWithKey:@"install_date" ascending:NO];
-    arrayController.sortDescriptors = @[byDate];
-    _tableView.sortDescriptors = @[byDate];
-    NSTableColumn *dateColumn = _tableView.tableColumns.firstObject;
-    if (dateColumn) {
-        dateColumn.sortDescriptorPrototype = [NSSortDescriptor sortDescriptorWithKey:@"install_date" ascending:NO];
-    }
 	//dbManager = [FMXDatabaseManager sharedManager];
 	//[dbManager registerDefaultDatabaseWithPath:MP_AGENT_DB migration:nil];
 	
@@ -194,8 +167,22 @@ with MacPatch; if not, write to the Free Software Foundation, Inc.,
 		}
 	}
 	
-    return [NSArray arrayWithArray:[_set allObjects]];
+    // The set has no order. Newest first, so the latest history is on top whatever the controller does.
+    NSSortDescriptor *newestFirst = [NSSortDescriptor sortDescriptorWithKey:@"install_date" ascending:NO];
+    return [[_set allObjects] sortedArrayUsingDescriptors:@[newestFirst]];
 	//return [NSArray arrayWithArray:array];
+}
+
+// Newest first on the Date column. Applied on every load: the controller and table are only
+// certain to be connected once the view is on screen, and a reload keeps the order.
+- (void)applyDefaultSort
+{
+	NSSortDescriptor *byDate = [NSSortDescriptor sortDescriptorWithKey:@"install_date" ascending:NO];
+	NSTableColumn *dateColumn = [_tableView tableColumnWithIdentifier:@"eyT-Cf-NjD"] ?: _tableView.tableColumns.firstObject;
+	dateColumn.sortDescriptorPrototype = byDate;
+	arrayController.sortDescriptors = @[byDate];
+	_tableView.sortDescriptors = @[byDate];
+	[arrayController rearrangeObjects];
 }
 
 - (void)loadTableData
@@ -203,6 +190,7 @@ with MacPatch; if not, write to the Free Software Foundation, Inc.,
 	NSArray *array = [self databaseRecords];
 	[arrayController removeObjects:[arrayController arrangedObjects]];
 	[arrayController addObjects:array];
+	[self applyDefaultSort];
 	[_tableView reloadData];
 }
 
@@ -228,6 +216,7 @@ with MacPatch; if not, write to the Free Software Foundation, Inc.,
     if (records && [records count] > 0) {
         [arrayController removeObjects:[arrayController arrangedObjects]];
         [arrayController addObjects:records];
+        [self applyDefaultSort];
         [_tableView reloadData];
     } else {
         _statusText.stringValue = @"No records found.";
