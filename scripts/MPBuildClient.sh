@@ -183,7 +183,7 @@ echo
 echo " - Set overall MacPatch Client build number "
 echo " use \"i\" to increment or type in a number "
 read -p "Set MacPatch Client build number (current $AGENT_BUILDS),	[i]: " AGENT_BUILD
-AGENT_BUILD=${AGENT_BUILD:-$AGENT_BUILDS}
+AGENT_BUILD=${AGENT_BUILD:-i}   # Return accepts the [i] default
 
 BUILD_NO=0
 if [ "$AGENT_BUILD" == "i" ] || [ "$AGENT_BUILD" == "I" ]; then
