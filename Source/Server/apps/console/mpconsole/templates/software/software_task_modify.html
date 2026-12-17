@@ -44,13 +44,23 @@
 							<div class="col-md-5">
 								<select class="form-control" name="primary_suuid">
 									{% for s in data['SoftwareList'] %}
-									{% if s[0] == data['Task']['primary_suuid'] %}
-										<option value="{{s[0]}}" selected>{{s[1]}} - {{s[2]}}</option>
-									{% else %}
-										<option value="{{s[0]}}">{{s[1]}} - {{s[2]}}</option>
-									{% endif %}
+									<option value="{{s[0]}}" {% if s[0] == data['Task']['primary_suuid'] %}selected{% endif %}>{{s[1]}} - {{s[2]}}{% if s[3] %} ({{s[3]}}){% endif %}</option>
 									{% endfor %}
 								</select>
+							</div>
+						</div>
+						<div class="row row-grid top10">
+							<div class="col-md-3">
+								<label>Additional Software Packages</label>
+							</div>
+							<div class="col-md-7">
+								<div id="pkgRows"></div>
+								<button type="button" class="btn btn-default btn-sm mt-2" id="addPkgButton">Add package</button>
+								<p class="help-block">
+									For software built for more than one architecture (for example ARM and X86). The client will install the
+									package whose architecture matches it. A package with "ARM,X86" is universal and will work on both.
+								</p>
+								<div class="alert alert-warning" id="pkgWarning" style="display:none"></div>
 							</div>
 						</div>
 						<div class="row row-grid top10">
@@ -136,6 +146,150 @@
 			format: 'yyyy-mm-dd HH:ii'
 		});
 
+		/* Packages: [suuid, name, version, arch, os versions] */
+		var packages = {{ data['SoftwareList'] | tojson }};
+		var assigned = {{ data['AssignedList'] | tojson }};
+		var rows = document.getElementById('pkgRows');
+		var primary = document.querySelector('select[name="primary_suuid"]');
+
+		function packageById(id) {
+			return packages.filter(function (p) { return p[0] === id; })[0];
+		}
+
+		function archList(p) {
+			return (p && p[3] ? p[3] : '').split(',').map(function (a) { return a.trim().toUpperCase(); })
+				.filter(Boolean);
+		}
+
+		function selectedIds() {
+			var ids = [primary.value];
+			rows.querySelectorAll('select').forEach(function (sel) { ids.push(sel.value); });
+			return ids.filter(Boolean);
+		}
+
+		/* Two packages that both fit one CPU: the client takes the first, which is easy to miss */
+		function checkOverlap() {
+			var seen = {}, notes = [], ids = selectedIds();
+			ids.forEach(function (id, i) {
+				var p = packageById(id);
+				if (!p) return;
+				var archs = archList(p);
+				if (!archs.length) {
+					notes.push(p[1] + ' ' + p[2] + ' has no architecture (OSArch) set.');
+				}
+				archs.forEach(function (a) {
+					if (seen[a] !== undefined && seen[a] !== id) {
+						notes.push(a + ' is covered by both ' + packageById(seen[a])[1] + ' ' +
+							packageById(seen[a])[2] + ' and ' + p[1] + ' ' + p[2] +
+							'. The first one in the list is used.');
+					} else if (seen[a] === undefined) {
+						seen[a] = id;
+					}
+				});
+				if (ids.indexOf(id) !== i) {
+					notes.push(p[1] + ' ' + p[2] + ' is in the list twice.');
+				}
+			});
+			var box = document.getElementById('pkgWarning');
+			box.textContent = notes.join(' ');
+			box.style.display = (notes.length && ids.length > 1) ? '' : 'none';
+		}
+
+		/* Architectures the packages chosen so far already cover */
+		function coveredArchs() {
+			var covered = {};
+			selectedIds().forEach(function (id) { archList(packageById(id)).forEach(function (a) { covered[a] = true; }); });
+			return covered;
+		}
+
+		/* The name without a trailing architecture label: "Webex (ARM)" and "Webex (X86)" are both "webex". Only a
+		   bracket that holds nothing but architecture words is dropped, "Office (2021)" keeps its name. */
+		var ARCH_WORD = '(?:arm64|arm|aarch64|apple\\s+silicon|x86[_-]?64|x86|x64|amd64|intel|universal)';
+		var ARCH_LABEL = new RegExp('\\s*[\\(\\[]\\s*' + ARCH_WORD + '(?:\\s*[,/&+]?\\s*' + ARCH_WORD + ')*\\s*[\\)\\]]\\s*$', 'i');
+		function baseName(p) {
+			return String(p[1] || '').replace(ARCH_LABEL, '').trim().toLowerCase();
+		}
+
+		/* The package to offer first in a new row: another package for the same software as the primary one (same
+		   name, not counting an architecture label). Of those, the one for an architecture that is not covered yet
+		   comes first (Webex ARM as primary suggests Webex X86), then the same version. Packages with no architecture,
+		   or the same one, are still offered, nothing is required of them. When no package matches nothing is suggested. */
+		function suggestPackage() {
+			var base = packageById(primary.value);
+			if (!base) return null;
+			var chosen = selectedIds(), covered = coveredArchs(), name = baseName(base);
+			var candidates = packages.filter(function (p) { return baseName(p) === name && chosen.indexOf(p[0]) === -1; });
+			function score(p) {
+				return (archList(p).some(function (a) { return !covered[a]; }) ? 2 : 0) + (p[2] === base[2] ? 1 : 0);
+			}
+			candidates.sort(function (a, b) { return score(b) - score(a); });
+			return candidates.length ? candidates[0][0] : null;
+		}
+
+		/* Each select lists the packages not chosen in the primary select or in another row, plus its own choice */
+		function refreshChoices() {
+			var selects = [primary].concat([].slice.call(rows.querySelectorAll('select')));
+			selects.forEach(function (sel) {
+				var others = selects.filter(function (o) { return o !== sel; }).map(function (o) { return o.value; });
+				[].slice.call(sel.options).forEach(function (o) {
+					var taken = others.indexOf(o.value) !== -1 && o.value !== sel.value;
+					o.hidden = taken;
+					o.disabled = taken;
+				});
+			});
+		}
+
+		function addRow(selectedId) {
+			/* A saved row keeps its package. A new row starts on the suggestion, or on the first package left. This is
+			   worked out before the row exists: a new select reports its first option as chosen, which would count. */
+			var pick = selectedId || suggestPackage();
+			if (!pick) {
+				var chosen = selectedIds();
+				var free = packages.filter(function (p) { return chosen.indexOf(p[0]) === -1; })[0];
+				pick = free ? free[0] : null;
+			}
+
+			var wrap = document.createElement('div');
+			wrap.className = 'd-flex align-items-center top10';
+			var sel = document.createElement('select');
+			sel.className = 'form-control flex-grow-1';
+			packages.forEach(function (p) {
+				var o = document.createElement('option');
+				o.value = p[0];
+				o.textContent = p[1] + ' - ' + p[2] + (p[3] ? ' (' + p[3] + ')' : '');
+				sel.appendChild(o);
+			});
+			if (pick) sel.value = pick;
+			rows.appendChild(wrap);
+			wrap.appendChild(sel);
+			sel.addEventListener('change', changed);
+
+			var rm = document.createElement('button');
+			rm.type = 'button';
+			rm.className = 'btn btn-default ms-2';
+			rm.title = 'Remove Package';
+			rm.setAttribute('aria-label', 'Remove Package');
+			var icon = document.createElement('i');
+			icon.className = 'fa fa-trash';
+			icon.setAttribute('aria-hidden', 'true');
+			rm.appendChild(icon);
+			rm.addEventListener('click', function () { wrap.remove(); changed(); });
+			wrap.appendChild(rm);
+			changed();
+		}
+
+		function changed() {
+			refreshChoices();
+			checkOverlap();
+		}
+
+		assigned.forEach(addRow);
+		primary.addEventListener('change', changed);
+		document.getElementById('addPkgButton').addEventListener('click', function () {
+			addRow(null);
+		});
+		changed();
+
 		document.getElementById('cancelButton').addEventListener('click', function () {
 			WizardNavigation.returnToParent(returnUrl);
 		});
@@ -143,6 +297,8 @@
 		document.getElementById('saveButton').addEventListener('click', function () {
 			var data = {};
 			$('#myForm').serializeArray().forEach(function (x) { data[x.name] = x.value; });
+
+			data.pkg_suuids = JSON.stringify(selectedIds().slice(1));
 
 			/* The picker has no seconds, always save them as 00 */
 			['sw_start_datetime', 'sw_end_datetime'].forEach(function (k) {

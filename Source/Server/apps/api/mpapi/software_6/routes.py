@@ -7,7 +7,7 @@ from mpapi.app import db
 from mpapi.mputil import MPResource, b64EncodeAsString
 from mpapi.model import (MpClientGroupMembers, MpClientGroupSoftwareRestrictions, MpProvisionTask, MpSoftware,
 						 MpSoftwareCriteria, MpSoftwareGroup, MpSoftwareGroupTasks, MpSoftwareInstall,
-						 MpSoftwareRestrictions, MpSoftwareTask, MPGroupConfig, MpSoftwareGroupFilters,
+						 MpSoftwareRestrictions, MpSoftwareTask, MpSoftwareTaskPkgAssignment, MPGroupConfig, MpSoftwareGroupFilters,
 						 MpClient, MpClientPlist, MpClientGroups)
 from mpapi.mplogger import log_Info, log_Error, log_Debug
 from mpapi.shared.rest import client_endpoint, ok, fail, typed
@@ -54,6 +54,31 @@ def criteriaData(rows):
 	return data
 
 
+def assignedPackages(task, list_format=False):
+	"""The packages a task offers, in order: [{'Software': {...}, 'SoftwareCriteria': {...}}, ...].
+
+	A client takes the first entry whose criteria (OSArch, OSType, OSVersion) fit it. A task with
+	no assignments offers its primary package only, which is what clients before this did.
+	Packages that no longer exist are left out.
+	"""
+	suuids = [row.suuid for row in MpSoftwareTaskPkgAssignment.query
+			  .filter(MpSoftwareTaskPkgAssignment.tuuid == task.tuuid)
+			  .order_by(MpSoftwareTaskPkgAssignment.sort_order.asc(), MpSoftwareTaskPkgAssignment.rid.asc()).all()]
+	if not suuids and task.primary_suuid:
+		suuids = [task.primary_suuid]
+
+	packages = []
+	for suuid in suuids:
+		sw = MpSoftware.query.filter(MpSoftware.suuid == suuid).first()
+		if sw is None:
+			continue
+		rows = (MpSoftwareCriteria.query.filter(MpSoftwareCriteria.suuid == suuid)
+				.order_by(MpSoftwareCriteria.type_order.asc()).all())
+		packages.append({'Software': softwareDataForList(sw) if list_format else softwareData(sw),
+						 'SoftwareCriteria': criteriaData(rows)})
+	return packages
+
+
 def taskData(task):
 	"""A software task (MpSoftwareTask or MpProvisionTask) with its software and criteria."""
 	software = MpSoftware.query.filter(MpSoftware.suuid == task.primary_suuid).first()
@@ -68,6 +93,7 @@ def taskData(task):
 			'active': task.active, 'suuid': task.primary_suuid,
 			'Software': softwareData(software) if software is not None else {},
 			'SoftwareCriteria': criteriaData(criteria),
+			'SoftwarePackages': assignedPackages(task),
 			'SoftwareRequisistsPre': {}, 'SoftwareRequisistsPost': {}}
 
 
@@ -93,16 +119,24 @@ def tasksForGroup(group_id, os_filter='*'):
 	for row in MpSoftwareCriteria.query.all():
 		criteria.setdefault(row.suuid, []).append(row)
 
+	assigned = {}
+	for row in (MpSoftwareTaskPkgAssignment.query
+				.order_by(MpSoftwareTaskPkgAssignment.sort_order.asc(), MpSoftwareTaskPkgAssignment.rid.asc()).all()):
+		assigned.setdefault(row.tuuid, []).append(row.suuid)
+
 	result = []
 	for task_id in selected:
 		task = tasks.get(task_id)
 		if task is None:
 			continue
 
-		# A task without OS version criteria isn't offered
+		# A task without OS version criteria isn't offered. With several assigned packages it is
+		# offered when any one of them fits (the client picks the package that fits its CPU).
 		task_criteria = {CRITERIA_KEYS[r.type]: r.type_data for r in criteria.get(task.primary_suuid, [])
 						 if r.type in CRITERIA_KEYS}
-		if 'os_vers' not in task_criteria or not osMatches(task_criteria['os_vers'], os_filter):
+		candidates = [{CRITERIA_KEYS[r.type]: r.type_data for r in criteria.get(suuid, []) if r.type in CRITERIA_KEYS}
+					  for suuid in (assigned.get(task.tuuid) or [task.primary_suuid])]
+		if not any('os_vers' in c and osMatches(c['os_vers'], os_filter) for c in candidates):
 			continue
 
 		sw = software.get(task.primary_suuid)
@@ -112,6 +146,7 @@ def tasksForGroup(group_id, os_filter='*'):
 					   'sw_end_datetime': dateString(task.sw_end_datetime), 'active': task.active,
 					   'Software': softwareDataForList(sw) if sw is not None else {},
 					   'SoftwareCriteria': task_criteria,
+					   'SoftwarePackages': assignedPackages(task, list_format=True),
 					   'SoftwareRequisistsPre': {}, 'SoftwareRequisistsPost': {}})
 	return result
 

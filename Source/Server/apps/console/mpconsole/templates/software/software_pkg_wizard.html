@@ -226,6 +226,7 @@
 							</div>
 							<div class="col-md-7">
 								<select name="sw_type" size="1">
+									<option value="package" {% if data['PKG'].sw_type == "package" %}Selected{% endif %}>Package (pkg)</option>
 									<option value="packageZip" {% if data['PKG'].sw_type == "packageZip" %}Selected{% endif %}>Package/Zip (pkg/mpkg)</option>
 									<option value="packageDMG" {% if data['PKG'].sw_type == "packageDMG" %}Selected{% endif %}>DMG/Package</option>
 									<option value="appDMG" {% if data['PKG'].sw_type == "appDMG" %}Selected{% endif %}>DMG/Application</option>

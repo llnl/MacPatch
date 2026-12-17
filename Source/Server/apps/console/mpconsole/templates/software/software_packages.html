@@ -36,13 +36,24 @@
 			this.classList.remove('software-package-modal');
 		});
 
+		var stateLabels = {{ {0: 'Create', 1: 'QA', 2: 'Production', 3: 'Disabled'} | tojson }};
+		var stateSource = Object.keys(stateLabels).map(function (v) { return { value: Number(v), text: stateLabels[v] }; });
+
+		var columns = {{ data["columns"] | tojson }};
+		columns.forEach(function (col) {
+			if (col.field !== 'sState') return;
+			if (isAdmin) col.editable = { type: 'select', url: '/software/package/state', source: stateSource };
+			else col.formatter = function (v) { return stateLabels[v] !== undefined ? stateLabels[v] : String(v); };
+		});
+
 		var table = MPTable.create('#table', {
+			url: '/software/packages/list',
 			idField: 'suuid',
+			showRefresh: true,
 			showColumns: false,
 			pageSize: 10,
 			checkbox: isAdmin,
-			columns: {{ data["columns"] | tojson }},
-			data: {{ data["rows"] | tojson }},
+			columns: columns,
 			size: 'lg',
 			actionsWidth: 100,
 			actions: [

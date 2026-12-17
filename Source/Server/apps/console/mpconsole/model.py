@@ -1018,6 +1018,17 @@ class MpSoftwareTask(CommonBase):
 	mdate               = Column(DateTime, server_default='1970-01-01 00:00:00')
 	cdate               = Column(DateTime, server_default='1970-01-01 00:00:00')
 
+# mp_software_task_pkg_assignment
+# The software packages a task offers. A client takes the first one (by sort_order)
+# whose OSArch / OSType / OSVersion criteria fit it.
+class MpSoftwareTaskPkgAssignment(CommonBase):
+	__tablename__ = 'mp_software_task_pkg_assignment'
+
+	rid                 = Column(BigInteger, primary_key=True, autoincrement=True)
+	tuuid               = Column(String(50), nullable=False, index=True)
+	suuid               = Column(String(50), nullable=False)
+	sort_order          = Column(Integer, nullable=False, server_default='0')
+
 # mp_software_tasks_data
 class MpSoftwareTasksData(CommonBase):
 	__tablename__ = 'mp_software_tasks_data'

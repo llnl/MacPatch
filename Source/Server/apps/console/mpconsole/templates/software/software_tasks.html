@@ -28,12 +28,21 @@
 	(function () {
 		var isAdmin = Number({{ session.role[0] | tojson }}) === 1;
 
+		var activeLabels = { 0: 'No', 1: 'Yes' };
+		var columns = {{ data["columns"] | tojson }};
+		columns.forEach(function (col) {
+			if (col.field !== 'active') return;
+			if (isAdmin) col.editable = { type: 'select', url: '/software/task/active',
+			                              source: [{ value: 0, text: 'No' }, { value: 1, text: 'Yes' }] };
+			else col.formatter = function (v) { return activeLabels[v] !== undefined ? activeLabels[v] : String(v); };
+		});
+
 		var table = MPTable.create('#table', {
 			url: '/software/tasks/list',
 			idField: 'tuuid',
 			showColumns: false,
 			checkbox: isAdmin,
-			columns: {{ data["columns"] | tojson }},
+			columns: columns,
 			size: 'lg',
 			actionsWidth: 60,
 			actions: isAdmin ? [

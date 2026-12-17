@@ -346,9 +346,13 @@ def tasksList():
 		for c, t, v in _TASK_COLUMNS:
 			if c in ('sw_start_datetime','sw_end_datetime','mdate'):
 				dt_obj = getattr(d, c)
+				if isinstance(dt_obj, str):
+					# Tasks saved before dates were parsed hold the text the form sent
+					dt_obj = _parseTaskDate(dt_obj)
 				row[c] = dt_obj.strftime("%Y-%m-%d %H:%M:%S") if dt_obj else ''
 			elif c == 'active':
-				row[c] = "Yes" if getattr(d, c) == 1 else "No"
+				# 0 or 1, the page turns it into Yes/No (and edits it)
+				row[c] = 1 if getattr(d, c) == 1 else 0
 			else:
 				row[c] = getattr(d, c)
 
@@ -356,19 +360,55 @@ def tasksList():
 
 	return json.dumps(_data, default=json_serial), 200
 
+# AJAX request, inline edit of the Active column
+@software.route('/task/active', methods=['POST'])
+@login_required
+def taskActive():
+	tuuid = request.form.get('pk')
+	value = request.form.get('value')
+
+	if not localAdmin() and not adminRole():
+		log_Error("{} does not have permission to change software task {} active.".format(session.get('user'), tuuid))
+		return json.dumps({}), 403
+
+	if value not in ('0', '1'):
+		return json.dumps({'errormsg': 'Invalid value.'}), 400
+
+	task = MpSoftwareTask.query.filter(MpSoftwareTask.tuuid == tuuid).first()
+	if task is None:
+		return json.dumps({'errormsg': 'Task not found.'}), 404
+
+	task.active = int(value)
+	task.mdate = datetime.now()
+	db.session.commit()
+
+	return json.dumps({}), 200
+
+def _taskPackageChoices(states=None):
+	"""[(suuid, name, version, arch, os versions)] for the package pickers of the task editor."""
+	query = MpSoftware.query
+	if states:
+		query = query.filter(MpSoftware.sState.in_(states))
+	packages = query.order_by(MpSoftware.sName.asc()).all()
+
+	criteria = {}
+	for row in MpSoftwareCriteria.query.filter(MpSoftwareCriteria.type.in_(['OSArch', 'OSVersion'])).all():
+		criteria.setdefault(row.suuid, {})[row.type] = row.type_data
+
+	return [(s.suuid, s.sName, s.sVersion, criteria.get(s.suuid, {}).get('OSArch', ''),
+			 criteria.get(s.suuid, {}).get('OSVersion', '')) for s in packages]
+
 @software.route('/task/edit/<id>')
 @login_required
 def taskEdit(id):
 
 	mpst = MpSoftwareTask.query.filter(MpSoftwareTask.tuuid == id).first()
-	mps = MpSoftware.query.filter( (MpSoftware.sState == 2) | (MpSoftware.sState == 3) ).order_by(MpSoftware.sName.asc()).all()
 	_data = {}
-	_swPkgs = []
-	for s in mps:
-		_swPkgs.append((s.suuid,s.sName,s.sVersion))
 
 	_data["Task"] = mpst.asDict
-	_data["SoftwareList"] = _swPkgs
+	_data["SoftwareList"] = _taskPackageChoices([2, 3])
+	# The packages offered besides the primary one
+	_data["AssignedList"] = [x for x in taskPackageIDs(id, mpst.primary_suuid) if x != mpst.primary_suuid]
 
 	return render_template('software/software_task_modify.html', data=_data, type='edit', isAdmin=True,
 						   wizard_title='Edit Software Task', wizard_return_url=url_for('software.tasks'))
@@ -378,24 +418,42 @@ def taskEdit(id):
 def taskNew():
 
 	_data = {}
-	mps = MpSoftware.query.all()
-
-	_swPkgs = []
-	for s in mps:
-		_swPkgs.append((s.suuid,s.sName,s.sVersion))
 
 	_data["Task"] = {}
-	_data["SoftwareList"] = _swPkgs
+	_data["SoftwareList"] = _taskPackageChoices()
+	_data["AssignedList"] = []
 	_data["NEWID"] = str(uuid.uuid4())
 
 	return render_template('software/software_task_modify.html', data=_data, type='new', isAdmin=True,
 						   wizard_title='New Software Task', wizard_return_url=url_for('software.tasks'))
 
 ''' AJAX Request '''
+# The fields of the task form that are stored as sent, and its two dates, which are stored as datetime values
+_TASK_FORM_FIELDS = ('tuuid', 'name', 'primary_suuid', 'active', 'sw_task_type', 'sw_task_privs')
+_TASK_FORM_DATES = ('sw_start_datetime', 'sw_end_datetime')
+
+def _parseTaskDate(value):
+	"""A date from the task form as a datetime, or None when it is not one. The picker sends 'yyyy-mm-dd HH:MM'
+	or 'yyyy-mm-dd HH:MM:SS'."""
+	for fmt in ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M', '%Y-%m-%d'):
+		try:
+			return datetime.strptime(str(value).strip(), fmt)
+		except ValueError:
+			continue
+	return None
+
 @software.route('/task/save/<id>', methods=['POST'])
 @login_required
 def taskSave(id):
 	_form = request.form.to_dict()
+
+	# The extra packages of the task (JSON list of software ids), not a column of the task
+	try:
+		_extraPackages = json.loads(_form.pop('pkg_suuids', '[]') or '[]')
+		if not isinstance(_extraPackages, list):
+			raise ValueError('not a list')
+	except ValueError:
+		return json.dumps({'error':1,'errormsg':'pkg_suuids must be a JSON list of software ids.'}), 400
 
 	_isNewTask=False
 	_task = MpSoftwareTask.query.filter(MpSoftwareTask.tuuid == _form['tuuid']).first()
@@ -403,16 +461,42 @@ def taskSave(id):
 		_isNewTask=True
 		_task = MpSoftwareTask()
 
-	for key, value in list(_form.items()):
-		setattr(_task, key, value)
+	# Only the fields the task form sends are taken, the id and the dates the server keeps are not the caller's to set
+	for key in _TASK_FORM_FIELDS:
+		if key in _form:
+			setattr(_task, key, _form[key])
+
+	for key in _TASK_FORM_DATES:
+		if key in _form:
+			_when = _parseTaskDate(_form[key])
+			if _when is None:
+				return json.dumps({'error':1,'errormsg':'%s is not a valid date (use yyyy-mm-dd HH:MM:SS).' % key}), 400
+			setattr(_task, key, _when)
 
 	setattr(_task, 'mdate', datetime.now())
 
 	if _isNewTask:
+		setattr(_task, 'cdate', datetime.now())
 		db.session.add(_task)
+
+	saveTaskPackages(_task.tuuid, _task.primary_suuid, _extraPackages)
 
 	db.session.commit()
 	return json.dumps({'error':0}), 201
+
+def saveTaskPackages(tuuid, primary_suuid, extra):
+	"""Store the packages a task offers: the primary package first, then the extra ones.
+	With no extra package nothing is stored, the task offers its primary package."""
+	MpSoftwareTaskPkgAssignment.query.filter(MpSoftwareTaskPkgAssignment.tuuid == tuuid).delete()
+
+	ordered = []
+	for suuid in [primary_suuid] + list(extra):
+		if suuid and suuid not in ordered:
+			ordered.append(str(suuid))
+
+	if len(ordered) > 1:
+		for order, suuid in enumerate(ordered):
+			db.session.add(MpSoftwareTaskPkgAssignment(tuuid=tuuid, suuid=suuid, sort_order=order))
 
 ''' AJAX Method '''
 @software.route('/task/generate/<id>', methods=['POST'])
@@ -468,6 +552,8 @@ def taskRemove():
 						MpClientGroupSoftware.query.filter(MpClientGroupSoftware.rid == cg.rid).delete()
 				else:
 					log_Info("[taskRemove] Task not assigned to any client groups")
+
+				MpSoftwareTaskPkgAssignment.query.filter(MpSoftwareTaskPkgAssignment.tuuid == t).delete()
 
 				db.session.delete(_task)
 				db.session.commit()
@@ -672,12 +758,28 @@ def tasksForGroup(group):
 			if swCrit is not None:
 				_task['SoftwareCriteria'] = swCrit
 
+			# Every package the task offers (ARM / X86 builds, ...), the client picks the one that fits
+			_task['SoftwarePackages'] = []
+			for suuid in taskPackageIDs(t, taskData['primary_suuid']):
+				_pkg = swPackageData(suuid)
+				if _pkg is not None:
+					_task['SoftwarePackages'].append({'Software': _pkg, 'SoftwareCriteria': swPackageCriteria(suuid) or {}})
+
 			_task['SoftwareRequisistsPre'] = {}
 			_task['SoftwareRequisistsPost'] = {}
 
 			_tasks.append(_task)
 
 	return json.dumps({"errorNo":"0","errorMsg":"","result":{'Tasks': _tasks}})
+
+def taskPackageIDs(taskID, primary_suuid=None):
+	"""The software packages a task offers, in order. A task without assignments offers its primary package."""
+	rows = (MpSoftwareTaskPkgAssignment.query.filter(MpSoftwareTaskPkgAssignment.tuuid == taskID)
+			.order_by(MpSoftwareTaskPkgAssignment.sort_order.asc(), MpSoftwareTaskPkgAssignment.rid.asc()).all())
+	ids = [r.suuid for r in rows]
+	if not ids and primary_suuid:
+		ids = [primary_suuid]
+	return ids
 
 def swTaskData(taskID):
 	qSWTask = MpSoftwareTask.query.filter(MpSoftwareTask.tuuid == taskID).first()
@@ -734,52 +836,78 @@ def swPackageCriteria(swID):
 -------------------------------------------------
 '''
 
+_PACKAGE_COLS = ['suuid','sw_url','sName','sVersion','sReboot','sState','sw_type','sw_size','mdate']
+_PACKAGE_STATES = {2:"Production",1:"QA",0:"Create",3:"Disabled"}
+
+def _packageRows():
+	rows = []
+	for d in MpSoftware.query.order_by(MpSoftware.mdate.desc()).all():
+		row = {}
+		for c in _PACKAGE_COLS:
+			if c == 'mdate':
+				_a = getattr(d, c)
+				row[c] = _a.strftime("%Y-%m-%d %H:%M:%S") if _a else ''
+			elif c == 'sReboot':
+				row[c] = "Yes" if getattr(d, c) == 1 else "No"
+			elif c == 'sState':
+				# the number, the page turns it into the label (and edits it)
+				row[c] = getattr(d, c)
+			elif c == 'sw_size':
+				row[c] = humansize((getattr(d, c) or 0) * 1024)
+			else:
+				row[c] = getattr(d, c)
+		rows.append(row)
+	return rows
+
 @software.route('/packages')
 @login_required
 def packages():
 	# MpSoftware
-	colsForQuery = ['suuid','sw_url','sName','sVersion','sReboot','sState','sw_type','sw_size','mdate']
 	colsToHide = ['suuid','sw_url']
 
-	options = {2:"Production",1:"QA",0:"Create",3:"Disabled"}
-
-	qGet 	 = MpSoftware.query.order_by(MpSoftware.mdate.desc()).all()
-	qGetCols = MpSoftware.__table__.columns
-	qGetColsSorted = sorted(qGetCols, key=getDoc)
-
-	_data = []
-	for d in qGet:
-		row = {}
-		for c in colsForQuery:
-			if c in ('mdate'):
-				row[c] = getattr(d, c).strftime("%Y-%m-%d %H:%M:%S")
-			elif c == 'sReboot':
-				_a = getattr(d, c)
-				row[c] = "Yes" if _a == 1 else "No"
-			elif c == 'sState':
-				_a = getattr(d, c)
-				row[c] = options[_a]
-			elif c == 'sw_size':
-				_a = getattr(d, c)
-				row[c] = humansize(_a * 1024)
-			else:
-				row[c] = getattr(d, c)
-
-		_data.append(row)
-
 	_columns = []
-	for c in qGetColsSorted:
-		if c.name in colsForQuery:
-			row = {}
-			row['field'] = c.name
-			row['title'] = c.info
-			row['sortable'] = True
+	for c in sorted(MpSoftware.__table__.columns, key=getDoc):
+		if c.name in _PACKAGE_COLS:
+			row = {'field': c.name, 'title': c.info, 'sortable': True}
 			if c.name in colsToHide:
 				row['visible'] = False
-
 			_columns.append(row)
 
-	return render_template('software/software_packages.html', data={'rows':_data,'columns':_columns}, isAdmin='True')
+	return render_template('software/software_packages.html', data={'columns':_columns}, isAdmin='True')
+
+# AJAX request, rows for the software packages table (also what its refresh button reloads)
+@software.route('/packages/list')
+@login_required
+def packagesList():
+	return json.dumps(_packageRows(), default=json_serial), 200
+
+# AJAX request, inline edit of the State column
+@software.route('/package/state', methods=['POST'])
+@login_required
+def packageState():
+	suuid = request.form.get('pk')
+	value = request.form.get('value')
+
+	if not localAdmin() and not adminRole():
+		log_Error("{} does not have permission to change software package {} state.".format(session.get('user'), suuid))
+		return json.dumps({}), 403
+
+	try:
+		state = int(value)
+	except (TypeError, ValueError):
+		state = None
+	if state not in _PACKAGE_STATES:
+		return json.dumps({'errormsg': 'Invalid state.'}), 400
+
+	pkg = MpSoftware.query.filter(MpSoftware.suuid == suuid).first()
+	if pkg is None:
+		return json.dumps({'errormsg': 'Package not found.'}), 404
+
+	pkg.sState = state
+	pkg.mdate = datetime.now()
+	db.session.commit()
+
+	return json.dumps({}), 200
 
 @software.route('/package/add')
 @login_required
