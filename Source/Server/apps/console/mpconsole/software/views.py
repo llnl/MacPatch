@@ -588,6 +588,8 @@ def swGroupTasks(id):
 		for c in colsForQuery:
 			if c == 'sw_task_id':
 				row2[c] = d.tuuid
+			elif c == 'active':
+				row2[c] = "Yes" if getattr(d, c) == 1 else "No"
 			else:
 				row2[c] = getattr(d, c)
 
