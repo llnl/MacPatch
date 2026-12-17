@@ -157,6 +157,7 @@ class Config(object):
 	WEB_CONTENT_DIR 	    	= MP_ROOT_DIR+'/Content/Web'
 	AGENT_CONTENT_DIR       	= MP_ROOT_DIR+'/Content/Web/clients'
 	PATCH_CONTENT_DIR       	= MP_ROOT_DIR+'/Content/Web/patches'
+	SW_CONTENT_DIR          	= MP_ROOT_DIR+'/Content/Web/sw'
 
 	ALLOW_CONTENT_DOWNLOAD		= as_bool(os.environ.get('ALLOW_CONTENT_DOWNLOAD') or 'no')
 	AWS_S3_BUCKET_AS_DEFAULT	= as_bool(os.environ.get('AWS_S3_BUCKET_AS_DEFAULT') or 'no')

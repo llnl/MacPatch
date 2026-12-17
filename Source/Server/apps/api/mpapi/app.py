@@ -114,6 +114,9 @@ def register_blueprints(app):
 	from .autopkg import autopkg as bp_autopkg
 	app.register_blueprint(bp_autopkg, url_prefix=app.config['URL_PREFIX'])
 
+	from .autopkg_2 import autopkg_2 as bp_autopkg_2
+	app.register_blueprint(bp_autopkg_2, url_prefix='/api/v2')
+
 	from .aws import aws as bp_aws
 	app.register_blueprint(bp_aws, url_prefix=app.config['URL_PREFIX'])
 

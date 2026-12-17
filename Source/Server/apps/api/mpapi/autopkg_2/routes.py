@@ -5,7 +5,10 @@ from sqlalchemy.exc import IntegrityError
 from datetime import datetime
 import uuid
 import base64
+import hashlib
 import os
+import shutil
+import sys
 
 from . import *
 from mpapi.app import db, aws
@@ -182,14 +185,32 @@ class UploadAutoPKGPatch(MPResource):
 				log_Error('[UploadAutoPKGPatch][Post]: Failed authorization check.')
 				return {"result": '', "errorno": 425, "errormsg": 'Failed authorization check.'}, 425
 
+			file = request.files.get('autoPKG')
+			if file is None or not file.filename:
+				return {"result": '', "errorno": 103, "errormsg": 'No file was uploaded (form field autoPKG).'}, 400
+
+			# patch_id is used to build file system paths, it has to be a UUID, the file name is cleaned the same way
+			try:
+				uuid.UUID(patch_id)
+			except ValueError:
+				return {"result": '', "errorno": 400, "errormsg": 'Invalid patch id.'}, 400
+			filename = secure_filename(file.filename)
+			if not filename:
+				return {"result": '', "errorno": 103, "errormsg": 'Invalid file name.'}, 400
+
 			pkg_use_s3 = 0
-			file = request.files['autoPKG']
 			if current_app.config['AWS_S3_BUCKET_AS_DEFAULT']:
 				pkg_use_s3 = 1
 
-				_fileData = savePatchFileToTMP(patch_id, file)
-				aws.uploadFileToS3(_fileData['filePath'],_fileData['fileURL'])
-				shutil.rmtree(os.path.join('/tmp', request.form['puuid']))
+				_fileData = self.savePatchFileToTMP(patch_id, file)
+				aws.uploadFileToS3(_fileData['filePath'], _fileData['fileURL'])
+				shutil.rmtree(os.path.join('/tmp', patch_id), ignore_errors=True)
+
+				pkg_name  = os.path.splitext(_fileData['fileName'])[0]
+				pkg_url   = _fileData['fileURL']
+				pkg_path  = _fileData['filePath']
+				pkg_sizeK = _fileData['fileSize']
+				pkg_hash  = _fileData['fileHash']
 
 			else:
 				upload_dir = os.path.join(current_app.config['PATCH_CONTENT_DIR'], patch_id)
@@ -198,11 +219,11 @@ class UploadAutoPKGPatch(MPResource):
 					log_Debug('[UploadAutoPKGPatch][Post]: Create upload directory  %s' % (upload_dir))
 					os.makedirs(upload_dir)
 
-				file.save(os.path.join(upload_dir, file.filename))
+				pkg_path = os.path.join(upload_dir, filename)
+				file.save(pkg_path)
 
-				pkg_name    = os.path.splitext(file.filename)[0]
-				pkg_url     = os.path.join("/patches", patch_id, file.filename)
-				pkg_path    = os.path.join(upload_dir, file.filename)
+				pkg_name    = os.path.splitext(filename)[0]
+				pkg_url     = os.path.join("/patches", patch_id, filename)
 				pkg_sizeK   = os.path.getsize(pkg_path) / 1000
 				pkg_hash    = self.md5(pkg_path)
 
@@ -260,7 +281,7 @@ class UploadAutoPKGPatch(MPResource):
 				hash_md5.update(chunk)
 		return hash_md5.hexdigest()
 
-	def savePatchFileToTMP(puuid, file):
+	def savePatchFileToTMP(self, puuid, file):
 
 		result = {}
 		result['fileName'] = None
@@ -341,5 +362,10 @@ class autoPKGCriteria(object):
 
 
 # Add Routes Resources
-autopkg_api.add_resource(AddAutoPKGPatch,    '/autopkg/<string:token>')
-autopkg_api.add_resource(UploadAutoPKGPatch, '/autopkg/upload/<string:patch_id>/<string:token>')
+autopkg_2_api.add_resource(AddAutoPKGPatch,    '/autopkg/<string:token>')
+autopkg_2_api.add_resource(UploadAutoPKGPatch, '/autopkg/upload/<string:patch_id>/<string:token>')
+
+# Software upload
+from .software import AddAutoPKGSoftware, UploadAutoPKGSoftware
+autopkg_2_api.add_resource(AddAutoPKGSoftware,    '/autopkg/software/<string:token>')
+autopkg_2_api.add_resource(UploadAutoPKGSoftware, '/autopkg/software/upload/<string:suuid>/<string:token>')
