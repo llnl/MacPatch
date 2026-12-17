@@ -121,7 +121,8 @@
 	
 	if (data[@"data"])
 	{
-		tasks = data[@"data"];
+		// Tasks with ARM and X86 packages: keep the package for this Mac, drop tasks with none
+		tasks = [MPSWTasks tasksForThisHost:data[@"data"]];
 		if ([tasks count] <= 0) {
 			LogError(@"Group (%@) contains no tasks.",aGroupName);
 			return 0;
@@ -213,7 +214,8 @@
     
     if (data[@"data"])
     {
-        tasks = data[@"data"];
+        // Tasks with ARM and X86 packages: keep the package for this Mac, drop tasks with none
+        tasks = [MPSWTasks tasksForThisHost:data[@"data"]];
         if ([tasks count] <= 0) {
             LogError(@"Group (%@) contains no tasks.",clientGroup);
             return 0;
@@ -351,7 +353,8 @@
 	data = [self getDataFromWS:urlPath];
 	if (data[@"data"])
 	{
-		task = data[@"data"];
+		// A task with ARM and X86 packages: the one for this Mac, nil when none fits
+		task = [MPSWTasks taskForThisHost:data[@"data"]];
 	}
 	
 	return task;

@@ -35,6 +35,19 @@
 
 - (NSArray *)getSoftwareTasksForGroup:(NSError **)err;
 
+/**
+ A task that offers several software packages (for example ARM and X86 builds) lists them in
+ SoftwarePackages. This returns the task with Software and SoftwareCriteria set to the first package
+ that fits this Mac (architecture and OS version), so the rest of the code works as it always did.
+
+ A task without SoftwarePackages (an older server) is returned as is. When no package fits, nil is
+ returned: the task is not offered here.
+ */
++ (NSDictionary *)taskForThisHost:(NSDictionary *)task;
+
+/// The tasks of an array that have a package for this Mac, each one resolved with taskForThisHost:
++ (NSArray *)tasksForThisHost:(NSArray *)tasks;
+
 - (int)postInstallResults:(int)resultNo resultText:(NSString *)resultString task:(NSDictionary *)taskDict;
 - (int)postUnInstallResults:(int)resultNo resultText:(NSString *)resultString task:(NSDictionary *)taskDict;
 

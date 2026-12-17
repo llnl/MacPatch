@@ -7,6 +7,7 @@
 //
 
 #import "MPRESTfull.h"
+#import "MPSWTasks.h"
 #import "Constants.h"
 #import "MPHTTPRequest.h"
 #import "MPWSResult.h"
@@ -528,7 +529,8 @@
         if ([[ws_result objectForKey:@"data"] isKindOfClass:[NSArray class]])
         {
             LogDebug(@"Web Servce result: %@",ws_result);
-            result = [ws_result objectForKey:@"data"];
+            // Tasks that offer several packages (ARM / X86): keep the one for this Mac
+            result = [MPSWTasks tasksForThisHost:[ws_result objectForKey:@"data"]];
         }
         else
         {
@@ -573,7 +575,8 @@
 		if ([[ws_result objectForKey:@"data"] isKindOfClass:[NSDictionary class]])
 		{
 			LogDebug(@"Web Servce result: %@",ws_result);
-			result = [ws_result objectForKey:@"data"];
+			// A task that offers several packages (ARM / X86): the one for this Mac. nil when none fits.
+			result = [MPSWTasks taskForThisHost:[ws_result objectForKey:@"data"]];
 		}
 		else
 		{

@@ -438,7 +438,8 @@
     data = [self getDataFromWS:urlPath];
     if (data[@"data"])
     {
-        task = data[@"data"];
+        // A task with ARM and X86 packages: the one for this Mac, nil when none fits
+        task = [MPSWTasks taskForThisHost:data[@"data"]];
     }
     
     return task;

@@ -27,6 +27,7 @@
 #import "MPSWTasks.h"
 #import "MPRESTfull.h"
 #import "MPSettings.h"
+#import "MPOSCheck.h"
 
 @interface MPSWTasks ()
 {
@@ -86,6 +87,59 @@
         }
     }
     return result;
+}
+
++ (NSDictionary *)taskForThisHost:(NSDictionary *)task
+{
+    if (![task isKindOfClass:[NSDictionary class]]) return task;
+
+    id packages = task[@"SoftwarePackages"];
+    if (![packages isKindOfClass:[NSArray class]] || [(NSArray *)packages count] == 0) {
+        // Older server, or a task without any package: nothing to choose from
+        return task;
+    }
+
+    MPOSCheck *mpos = [[MPOSCheck alloc] init];
+    for (id item in (NSArray *)packages)
+    {
+        if (![item isKindOfClass:[NSDictionary class]]) continue;
+        NSDictionary *software = item[@"Software"];
+        NSDictionary *criteria = item[@"SoftwareCriteria"];
+        if (![software isKindOfClass:[NSDictionary class]] || ![criteria isKindOfClass:[NSDictionary class]]) continue;
+
+        NSString *arch = criteria[@"arch_type"];
+        NSString *osVers = criteria[@"os_vers"];
+        if (![arch isKindOfClass:[NSString class]] || ![mpos checkOSArch:arch]) {
+            LogDebug(@"[%@] Package %@ is not for this architecture (%@).", task[@"name"], software[@"name"], arch);
+            continue;
+        }
+        if (![osVers isKindOfClass:[NSString class]] || ![mpos checkOSVer:osVers]) {
+            LogDebug(@"[%@] Package %@ is not for this OS version (%@).", task[@"name"], software[@"name"], osVers);
+            continue;
+        }
+
+        NSMutableDictionary *resolved = [task mutableCopy];
+        resolved[@"Software"] = software;
+        resolved[@"SoftwareCriteria"] = criteria;
+        LogDebug(@"[%@] Using package %@ %@ (%@).", task[@"name"], software[@"name"], software[@"version"], arch);
+        return [resolved copy];
+    }
+
+    LogInfo(@"[%@] None of the task's %lu package(s) fits this Mac.", task[@"name"], (unsigned long)[(NSArray *)packages count]);
+    return nil;
+}
+
++ (NSArray *)tasksForThisHost:(NSArray *)tasks
+{
+    if (![tasks isKindOfClass:[NSArray class]]) return tasks;
+
+    NSMutableArray *result = [NSMutableArray arrayWithCapacity:[tasks count]];
+    for (NSDictionary *task in tasks)
+    {
+        NSDictionary *resolved = [MPSWTasks taskForThisHost:task];
+        if (resolved) [result addObject:resolved];
+    }
+    return [result copy];
 }
 
 - (int)postInstallResults:(int)resultNo resultText:(NSString *)resultString task:(NSDictionary *)taskDict
